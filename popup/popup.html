@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>抖音直播实时在线人数</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="head">
+    <img class="logo" src="../icons/icon48.png" alt="" />
+    <div>
+      <h1>抖音直播实时在线人数</h1>
+      <p class="sub">替换直播间「在线观众」栏的原显示内容</p>
+    </div>
+  </header>
+
+  <section class="card">
+    <label class="row switch-row" for="enabled">
+      <span class="label">启用实时在线人数</span>
+      <input type="checkbox" id="enabled" class="switch" />
+    </label>
+
+    <div class="row col">
+      <span class="label">显示格式</span>
+      <div class="seg" id="formatGroup" role="radiogroup" aria-label="显示格式">
+        <button type="button" class="seg-item" data-format="exact" role="radio">
+          <b>12,345</b><small>精确数字</small>
+        </button>
+        <button type="button" class="seg-item" data-format="compact" role="radio">
+          <b>1.2万</b><small>紧凑</small>
+        </button>
+        <button type="button" class="seg-item" data-format="unit" role="radio">
+          <b>12,345 人在线</b><small>带单位</small>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="status" id="statusBox">
+    <span class="dot" id="statusDot"></span>
+    <span id="statusText">正在读取当前页面状态…</span>
+  </section>
+
+  <p class="note">
+    数值取自直播间 IM 实时推送的 <code>display_value</code>，每收到一条统计推送立即刷新；
+    还没收到推送时保留页面原始显示。
+  </p>
+
+  <script src="popup.js"></script>
+</body>
+</html>

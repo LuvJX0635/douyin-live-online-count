@@ -1,0 +1,8 @@
+/* 被替换的“在线观众”人数节点：使用等宽数字，数字变化时宽度不抖动 */
+[data-dy-live-online="1"] {
+  font-variant-numeric: tabular-nums;
+  -webkit-font-feature-settings: "tnum";
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+  cursor: default;
+}
