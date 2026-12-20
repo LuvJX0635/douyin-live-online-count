@@ -421,6 +421,30 @@ const ROOM_HTML = `<!doctype html><html><body>
     win.close();
   }
 
+  console.log('\n[6] 弹窗页：作者信息与版本号');
+  {
+    const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+    const html = fs.readFileSync(path.join(EXT, 'popup/popup.html'), 'utf8')
+      .replace('<script src="popup.js"></script>', '');
+    const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'chrome-extension://test/popup/popup.html' });
+    const win = dom.window;
+    win.chrome = {
+      runtime: { getManifest: () => ({ version: manifest.version }) },
+      storage: { sync: { get: (d, cb) => cb(d), set: () => {} } },
+      tabs: { query: async () => [{ id: 1 }], sendMessage: async () => ({ ok: true, targets: [], stats: {} }) }
+    };
+    win.eval(fs.readFileSync(path.join(EXT, 'popup/popup.js'), 'utf8'));
+    await sleep(50);
+    await test('弹窗页显示作者信息「酷安：TheStar635」', async () => {
+      const author = win.document.querySelector('.foot .author');
+      assert.ok(author && author.textContent.includes('酷安：TheStar635'), '作者信息缺失：' + (author && author.textContent));
+    });
+    await test(`弹窗页版本号与 manifest 一致（v${manifest.version}）`, async () => {
+      assert.strictEqual(win.document.querySelector('#version').textContent, 'v' + manifest.version);
+    });
+    win.close();
+  }
+
   const failed = results.filter(([s]) => s === 'FAIL').length;
   console.log(`\n====== 测试完成：${results.length - failed} 通过 / ${failed} 失败 ======`);
   process.exit(failed ? 1 : 0);

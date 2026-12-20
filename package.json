@@ -1,8 +1,9 @@
 {
   "name": "douyin-live-online-count",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Edge/Chromium 扩展：在抖音网页版直播间显示实时精确在线人数",
+  "author": "TheStar635（酷安）",
   "license": "MIT",
   "scripts": {
     "test": "node tests/extension-test.js"

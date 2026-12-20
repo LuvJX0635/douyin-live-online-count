@@ -2,7 +2,9 @@
 
 > 一个 Edge / Chromium 浏览器扩展：在抖音网页版直播间里，把「在线观众」栏原本的 `1.2万` 式人数，替换成**实时、精确的在线人数**（如 `12,345`）。
 
-[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml)
+[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.1-fe2c55)
+
+> 作者：**酷安：TheStar635** · GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
 
 ## 特性
 
@@ -87,7 +89,7 @@
 
 ## 开发与测试
 
-测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 18 项断言：替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验、弹窗状态接口等。
+测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 20 项断言：替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验、弹窗状态接口，以及弹窗页的作者信息与版本号显示。
 
 ```bash
 npm install
@@ -95,6 +97,11 @@ npm test
 ```
 
 需要 Node.js 20+。
+
+## 更新日志
+
+- **v1.0.1**：弹窗页底部新增作者信息「酷安：TheStar635」与版本号显示；`manifest.json` / `package.json` 补充作者字段；新增 2 项弹窗页测试。
+- **v1.0.0**：首个版本。
 
 ## 常见问题
 
@@ -108,6 +115,13 @@ npm test
 
 - Microsoft Edge 111+ / Chrome 111+（`manifest.json` 使用了 `world: "MAIN"` 的静态内容脚本声明）
 - 匹配站点：`https://live.douyin.com/*`、`https://www.douyin.com/*`
+
+## 作者
+
+- 酷安：**TheStar635**
+- GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
+
+扩展弹窗页底部也会显示作者信息与当前版本号。
 
 ## 免责声明
 

@@ -94,5 +94,14 @@
     }
   }
 
+  // ---- 版本号（读取 manifest，随版本自动更新） ----
+  try {
+    const ver = chrome.runtime.getManifest().version;
+    const verEl = $('#version');
+    if (verEl && ver) verEl.textContent = 'v' + ver;
+  } catch (_) {
+    /* ignore */
+  }
+
   refreshStatus();
 })();
