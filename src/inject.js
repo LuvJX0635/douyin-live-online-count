@@ -387,28 +387,32 @@
         continue;
       }
       try {
-        const st = cur.statistics;
-        if (st && typeof st === 'object') {
-          const idRaw = cur.aweme_id != null ? cur.aweme_id : cur.awemeId;
+        // 视频详情/列表接口的统计数据在 statistics 里（snake_case）；
+        // 搜索页等前端数据模型用的是 stats 里 camelCase（diggCount/collectCount…），一并兼容
+        const st = (cur.statistics && typeof cur.statistics === 'object' && cur.statistics) ||
+          (cur.stats && typeof cur.stats === 'object' && cur.stats);
+        if (st) {
+          const idRaw = cur.aweme_id != null ? cur.aweme_id
+            : (cur.awemeId != null ? cur.awemeId : cur.aweme_id_str);
           const id = idRaw != null ? String(idRaw) : '';
           if (/^\d{6,}$/.test(id)) {
             const rec = stats[id] || (stats[id] = {});
-            const d = numOrNull(st.digg_count);
+            const d = numOrNull(st.digg_count != null ? st.digg_count : st.diggCount);
             if (d != null) rec.digg = d;
-            const c = numOrNull(st.collect_count);
+            const c = numOrNull(st.collect_count != null ? st.collect_count : st.collectCount);
             if (c != null) rec.collect = c;
-            const cm = numOrNull(st.comment_count);
+            const cm = numOrNull(st.comment_count != null ? st.comment_count : st.commentCount);
             if (cm != null) rec.comment = cm;
-            const sh = numOrNull(st.share_count);
+            const sh = numOrNull(st.share_count != null ? st.share_count : st.shareCount);
             if (sh != null) rec.share = sh;
           }
         }
-        const sec = cur.sec_uid;
+        const sec = cur.sec_uid || cur.secUid;
         if (typeof sec === 'string' && sec.length >= 10) {
-          const f = numOrNull(cur.follower_count);
-          const tf = numOrNull(cur.total_favorited);
-          const fg = numOrNull(cur.following_count);
-          const ac = numOrNull(cur.aweme_count);
+          const f = numOrNull(cur.follower_count != null ? cur.follower_count : cur.followerCount);
+          const tf = numOrNull(cur.total_favorited != null ? cur.total_favorited : cur.totalFavorited);
+          const fg = numOrNull(cur.following_count != null ? cur.following_count : cur.followingCount);
+          const ac = numOrNull(cur.aweme_count != null ? cur.aweme_count : cur.awemeCount);
           if (f != null || tf != null || fg != null) {
             const u = users[sec] || (users[sec] = {});
             if (f != null) u.follower = f;
@@ -473,11 +477,29 @@
 
   function handleWebText(txt) {
     if (typeof txt !== 'string' || txt.length < 2 || txt.length > 8000000) return;
-    if (txt.indexOf('aweme_id') < 0 && txt.indexOf('sec_uid') < 0 && txt.indexOf('follower_count') < 0) return;
+    if (
+      txt.indexOf('aweme_id') < 0 && txt.indexOf('awemeId') < 0 &&
+      txt.indexOf('sec_uid') < 0 && txt.indexOf('secUid') < 0 &&
+      txt.indexOf('follower_count') < 0 && txt.indexOf('followerCount') < 0
+    ) return;
     let json;
     try {
       json = JSON.parse(txt);
     } catch (_) {
+      // 搜索流式接口 / 多条拼接的响应：按行拆开逐个尝试
+      const lines = txt.split(/\r?\n/);
+      let ok = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line || line[0] !== '{' || line[line.length - 1] !== '}') continue;
+        try {
+          handleWebJson(JSON.parse(line));
+          ok++;
+        } catch (_e) {
+          /* ignore one bad line */
+        }
+      }
+      if (!ok) return;
       return;
     }
     handleWebJson(json);

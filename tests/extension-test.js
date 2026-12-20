@@ -859,6 +859,146 @@ const ROOM_HTML = `<!doctype html><html><body>
     win.close();
   }
 
+  // -------------------------------------------------------------------------
+  // v1.0.4 修复：搜索页视频适配（搜索结果卡片 + 搜索弹窗播放器）
+  // -------------------------------------------------------------------------
+
+  console.log('\n[12] 搜索结果卡片：点赞数替换为实际点赞数');
+  {
+    const CARD_A = '7123456789012345678';
+    const CARD_B = '7199999999999999999';
+    const SEARCH_HTML = `<!doctype html><html><body>
+    <div data-e2e="scroll-list">
+      <li data-e2e="scroll-item">
+        <a href="/video/${CARD_A}?from=search&extra=abc">
+          <div class="cs-image-info-bar cs-image-info-bar-wrapper abs-bottom w-full">
+            <div class="cs-image-info-bar-duration">01:12</div>
+            <div class="cs-image-info-bar-like-count flex items-center"><svg></svg><span>2.8万</span></div>
+          </div>
+          <div class="card-title">搜索测试视频 A</div>
+        </a>
+      </li>
+      <li data-e2e="scroll-item">
+        <a href="/video/${CARD_B}?from=search">
+          <div class="cs-image-info-bar cs-image-info-bar-wrapper abs-bottom w-full">
+            <div class="cs-image-info-bar-like-count flex items-center"><svg></svg><span>1.2万</span></div>
+          </div>
+          <div class="card-title">未知数据卡片 B</div>
+        </a>
+      </li>
+    </div></body></html>`;
+    const { win, storageListeners } = makeDom(SEARCH_HTML, { url: 'https://www.douyin.com/search/%E6%B5%8B%E8%AF%95?type=video' });
+    const likeA = win.document.querySelector(`a[href*="${CARD_A}"] .cs-image-info-bar-like-count span`);
+    const likeB = win.document.querySelector(`a[href*="${CARD_B}"] .cs-image-info-bar-like-count span`);
+    const searchApi = 'https://www.douyin.com/aweme/v1/web/search/item/?device_platform=webapp&search_channel=aweme_video_web&keyword=test';
+
+    await test('未收到接口数据时卡片保留原显示', async () => {
+      assert.strictEqual(likeA.textContent, '2.8万');
+      assert.strictEqual(likeA.getAttribute('data-dy-stat-replaced'), null);
+    });
+
+    xhrRespond(win, searchApi, {
+      status_code: 0,
+      data: [
+        { type: 1, aweme_info: { aweme_id: CARD_A, statistics: { digg_count: 28324, collect_count: 9106 } } },
+      ],
+    });
+    await sleep(40);
+
+    await test('search/item 接口 → 卡片 A 点赞 “2.8万” 替换为 28,324，未命中数据的卡片 B 保持不变', async () => {
+      assert.strictEqual(likeA.textContent, '28,324');
+      assert.strictEqual(likeA.getAttribute('data-dy-stat-replaced'), '1');
+      assert.match(likeA.getAttribute('title'), /实际点赞数：28,324/);
+      assert.match(likeA.getAttribute('title'), /抖音原显示：2\.8万/);
+      assert.strictEqual(likeB.textContent, '1.2万');
+      assert.strictEqual(likeB.getAttribute('data-dy-stat-replaced'), null);
+    });
+
+    await test('关闭 videoLike 开关 → 卡片还原为 “2.8万”', async () => {
+      emitStorage(storageListeners, { videoLike: false });
+      assert.strictEqual(likeA.textContent, '2.8万');
+      assert.strictEqual(likeA.getAttribute('data-dy-stat-replaced'), null);
+      emitStorage(storageListeners, { videoLike: true });
+      assert.strictEqual(likeA.textContent, '28,324');
+    });
+
+    await test('搜索结果里新插入的卡片（数据已缓存）也会自动替换', async () => {
+      const li = win.document.createElement('li');
+      li.innerHTML =
+        `<a href="/video/${CARD_A}?from=search"><div class="cs-image-info-bar-like-count"><svg></svg><span>2.9万</span></div></a>`;
+      win.document.querySelector('[data-e2e="scroll-list"]').appendChild(li);
+      await sleep(450);
+      assert.strictEqual(li.querySelector('span').textContent, '28,324');
+    });
+
+    win.close();
+  }
+
+  console.log('\n[13] 搜索弹窗播放器：按 data-e2e-aweme-id 关联，点赞/收藏原位替换');
+  {
+    const VID = '7123456789012345678';
+    const MODAL_HTML = `<!doctype html><html><body>
+    <div class="search-modal-shell">
+      <div class="modal-player-wrapper">
+        <div class="action-bar">
+          <div class="wn9Oh5bX" data-e2e-state="video-player-no-digged" data-e2e="video-player-digg">
+            <div class="nugcmtg3"><span role="img" class="semi-icon"><svg></svg></span></div>
+            <div class="Lr3l3ZEc">2.8万</div>
+          </div>
+          <div class="EThJy8ra" data-e2e="video-player-collect">
+            <div class="gBYrMC0K"><span role="img" class="semi-icon"><svg></svg></span></div>
+            <div class="urITFwDq">9106</div>
+          </div>
+        </div>
+      </div>
+      <div class="info-area">
+        <div data-e2e="video-info" data-e2e-aweme-id="${VID}">
+          <div data-e2e="feed-video-nickname">搜索测试作者</div>
+          <div data-e2e="video-desc">搜索弹窗里的视频</div>
+        </div>
+      </div>
+    </div></body></html>`;
+    // 注意：URL 里没有 modal_id，DOM 上也没有 data-e2e-vid / video_<id>，只能靠 data-e2e-aweme-id 关联
+    const { win } = makeDom(MODAL_HTML, { url: 'https://www.douyin.com/search/%E6%B5%8B%E8%AF%95?type=video' });
+    const diggEl = win.document.querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
+    const collEl = win.document.querySelector('[data-e2e="video-player-collect"] .urITFwDq');
+
+    xhrRespond(win, 'https://www.douyin.com/aweme/v1/web/search/item/?device_platform=webapp&keyword=test', {
+      status_code: 0,
+      data: [
+        { type: 1, aweme_info: { aweme_id: VID, statistics: { digg_count: 28324, collect_count: 9106 } } },
+      ],
+    });
+    await sleep(40);
+
+    await test('搜索弹窗：通过 data-e2e-aweme-id 关联 → 点赞 28,324、收藏 9,106', async () => {
+      assert.strictEqual(diggEl.textContent, '28,324');
+      assert.strictEqual(collEl.textContent, '9,106');
+      assert.strictEqual(diggEl.getAttribute('data-dy-stat-replaced'), '1');
+      assert.strictEqual(collEl.getAttribute('data-dy-stat-replaced'), '1');
+    });
+    win.close();
+  }
+
+  console.log('\n[14] 搜索前端驼峰数据 / 多段响应兼容');
+  {
+    const VID = '7706598533595499819';
+    const { win } = makeDom(VIDEO_HTML, { url: 'https://www.douyin.com/video/' + VID });
+    const diggEl = win.document.querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
+    const collEl = win.document.querySelector('[data-e2e="video-player-collect"] .urITFwDq');
+    // 两段 JSON 拼接（流式响应常见格式），且使用 camelCase 的 stats
+    const text = JSON.stringify({ data: [{ awemeId: VID, stats: { diggCount: 43210, collectCount: 888 } }] }) +
+      '\n' + JSON.stringify({ data: [{ awemeId: '7000000000000000001', stats: { diggCount: 1, collectCount: 2 } }] });
+    win.__fetchRoutes['https://www.douyin.com/aweme/v1/web/general/search/stream/?keyword=test'] = text;
+    await win.fetch('https://www.douyin.com/aweme/v1/web/general/search/stream/?keyword=test');
+    await sleep(60);
+    await test('多段 JSON + stats.diggCount/collectCount → 点赞 43,210、收藏 888', async () => {
+      assert.strictEqual(diggEl.textContent, '43,210');
+      assert.strictEqual(collEl.textContent, '888');
+    });
+    win.close();
+  }
+
   const failed = results.filter(([s]) => s === 'FAIL').length;
   console.log(`\n====== 测试完成：${results.length - failed} 通过 / ${failed} 失败 ======`);
   process.exit(failed ? 1 : 0);

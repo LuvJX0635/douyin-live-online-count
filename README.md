@@ -3,7 +3,7 @@
 > **抖音小助手**（原名「抖音直播实时在线人数」）是一个 Edge / Chromium 浏览器扩展：在抖音网页版中，把页面上的缩写数字原位替换成**真实数值**——
 > 直播间「在线观众」的实时精确在线人数（`1.2万` → `12,345`）、视频的实际点赞数 / 收藏数（`2.8万` → `28,324`、`9106` → `9,106`）、用户主页的完整获赞量 / 粉丝数（`2248.9万` → `22,489,042`、`130.0万` → `1,276,902`）。各项功能均可独立开关。
 
-[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.3-fe2c55)
+[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.4-fe2c55)
 
 > 作者：**酷安：TheStar635** · GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
 
@@ -24,7 +24,8 @@
 
 ### 视频页：实际点赞数 / 收藏数（v1.0.2 新增）
 
-- **原位替换**：视频播放页（`/video/<id>`）、视频弹窗、视频流中，把点赞按钮与收藏按钮上的缩写数字（如 `2.8万`、`9106`）替换成接口返回的真实计数：`28,324`、`9,106`
+- **原位替换**：视频播放页（`/video/<id>`）、视频弹窗、视频流、**搜索结果页（结果卡片 + 搜索弹窗播放器）**中，把点赞按钮与收藏按钮上的缩写数字（如 `2.8万`、`9106`）替换成接口返回的真实计数：`28,324`、`9,106`
+- **搜索页适配（v1.0.4 新增）**：搜索结果卡片上的点赞数（`2.8万` → `28,324`）按卡片链接里的 `aweme_id` 匹配替换；从搜索结果点开的弹窗播放器通过 `data-e2e-aweme-id` 关联视频，点赞 / 收藏数正常替换；同时兼容搜索接口的 `stats.diggCount / collectCount`（camelCase）与多段流式响应
 - **只替换当前正在看的视频**：弹窗里预加载的相邻视频不会被改动；滑动切换后自动跟随激活视频（`data-e2e="feed-active-video"` → `data-e2e-vid`）
 - **按 `aweme_id` 精确对应**：从页面自身接口响应（`aweme/detail`、`aweme/post`、`aweme/related`、`module/feed` 等）中读取 `statistics.digg_count` / `statistics.collect_count`，拿不到就不改
 - **两个独立开关**：点赞数、收藏数可分别开启 / 关闭
@@ -124,7 +125,7 @@
 
 ## 开发与测试
 
-测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 40 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
+测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 46 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
 
 ```bash
 npm install
@@ -135,6 +136,7 @@ npm test
 
 ## 更新日志
 
+- **v1.0.4**：修复搜索页视频不适配的问题——① 搜索结果卡片上的点赞数原位替换为真实计数（按卡片链接的 `aweme_id` 匹配，不影响无数据卡片）；② 搜索弹窗播放器支持通过 `data-e2e-aweme-id` 关联视频，点赞 / 收藏数正常替换；③ `inject.js` 兼容搜索接口的驼峰字段（`awemeId`、`stats.diggCount / collectCount`）与多段拼接响应；新增 6 项搜索页测试（共 46 项）。
 - **v1.0.3**：模块更名为「抖音小助手」（原名「抖音直播实时在线人数」），弹窗标题、扩展名称同步更新；功能与 v1.0.2 相同，无代码逻辑变化。
 - **v1.0.2**：新增「视频 · 实际点赞数 / 实际收藏数」原位替换（视频详情页 / 视频弹窗 / 视频流，只改当前激活视频，滑动自动跟随）；新增「主页 · 完整获赞量 / 完整粉丝数」原位替换（按 `sec_uid` 匹配，跨用户不串数据）；四项新功能均为独立开关；弹窗新增对应开关与视频 / 主页状态提示；自动刷新增强（DOM 变化、滚动 / 切换视频、SPA 导航时立即重扫，激活标记缺失时按视口可见性兜底）；新增 20 项测试（共 40 项）。
 - **v1.0.1**：弹窗页底部新增作者信息「酷安：TheStar635」与版本号显示；`manifest.json` / `package.json` 补充作者字段；新增 2 项弹窗页测试。
@@ -147,7 +149,7 @@ npm test
 - **为什么刚进直播间时还是「1.2万」？** 抖音的统计推送是按周期下发的，收到第一条推送后就会变成精确人数（通常几秒内）。在此之前不会臆测数字。
 - **看到的是「12,345」而不是「1.2万」？** 这是默认的「精确数字」格式；想要缩写可在弹窗里切到「紧凑」。
 - **主播关闭了在线人数显示？** 消息里 `is_hidden=true` 时会自动恢复抖音原始显示，不做替换。
-- **以后抖音改版导致失效？** 优先改 `src/content.js` 顶部的 `PRIMARY_SELECTOR`；`src/inject.js` 的字段号在文件注释里都有标注。
+- **以后抖音改版导致失效？** 优先改 `src/content.js` 顶部的选择器常量（如直播间的 `PRIMARY_SELECTOR`、搜索卡片的 `CARD_LIKE_SEL`）；`src/inject.js` 的字段号在文件注释里都有标注。
 
 ## 兼容性
 

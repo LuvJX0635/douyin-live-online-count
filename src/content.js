@@ -34,6 +34,8 @@
   const PROFILE_LIKE_SEL = '[data-e2e="user-info-like"]';
   const PROFILE_FANS_SEL = '[data-e2e="user-info-fans"]';
   const ACTIVE_VIDEO_SEL = '[data-e2e="feed-active-video"]';
+  // 搜索结果卡片 / 精选信息流卡片上的点赞数（抖音设计系统 InfoBar 组件）
+  const CARD_LIKE_SEL = '.cs-image-info-bar-like-count, [class*="cs-image-info-bar-like-count"]';
   const STAT_TEXT_RE = /^(?:约\s*)?\d[\d.,]*\s*[万亿wW]?\s*\+?$/;
 
   const DATA_LABELS = {
@@ -455,11 +457,70 @@
 
   function awemeIdFromNode(node) {
     if (!node || !node.getAttribute) return null;
-    const v = node.getAttribute('data-e2e-vid');
-    if (v && /^\d+$/.test(v)) return v;
+    // 详情页 / 播放器用 data-e2e-vid；搜索弹窗的 video-info 等节点用 data-e2e-aweme-id
+    const attrs = ['data-e2e-vid', 'data-e2e-aweme-id', 'data-aweme-id', 'data-awemeid', 'data-vid'];
+    for (let i = 0; i < attrs.length; i++) {
+      const v = node.getAttribute(attrs[i]);
+      if (v && /^\d{6,}$/.test(v)) return v;
+    }
     const cn = typeof node.className === 'string' ? node.className : '';
     const m = cn.match(/(?:^|\s)video_(\d+)(?:\s|$)/);
     return m ? m[1] : null;
+  }
+
+  function awemeIdFromHref(href) {
+    if (!href || typeof href !== 'string') return null;
+    let m = href.match(/\/video\/(\d{6,})/);
+    if (m) return m[1];
+    m = href.match(/\/note\/(\d{6,})/);
+    if (m) return m[1];
+    m = href.match(/[?&](?:modal_id|aweme_id|awemeId|vid)=(\d{6,})/);
+    return m ? m[1] : null;
+  }
+
+  // 在元素自身及祖先链上查找 aweme_id（属性 / class / 链接 href）
+  function awemeIdFromChain(el, maxDepth) {
+    let p = el;
+    const limit = maxDepth || 25;
+    for (let i = 0; p && i < limit; i++, p = p.parentElement) {
+      const id = awemeIdFromNode(p);
+      if (id) return id;
+      if (p.getAttribute) {
+        const href = p.getAttribute('href');
+        if (href) {
+          const hid = awemeIdFromHref(href);
+          if (hid) return hid;
+        }
+      }
+    }
+    return null;
+  }
+
+  // 搜索弹窗等场景：id 挂在同容器内的 [data-e2e="video-info"][data-e2e-aweme-id] 上，
+  // 不在点赞/收藏按钮的祖先链上。逐级向上找，只接受“唯一 id”的容器，避免误用相邻视频的 id。
+  function awemeIdFromNearby(el, maxDepth) {
+    let p = el;
+    for (let i = 0; p && i < (maxDepth || 14); i++, p = p.parentElement) {
+      let nodes;
+      try {
+        nodes = p.querySelectorAll('[data-e2e-aweme-id]');
+      } catch (_) {
+        nodes = null;
+      }
+      if (!nodes || !nodes.length) continue;
+      let id = null;
+      for (let j = 0; j < nodes.length; j++) {
+        const v = awemeIdFromNode(nodes[j]);
+        if (!v) continue;
+        if (id && id !== v) {
+          id = null;
+          break; // 该容器里有多个不同视频（如整个列表），不猜
+        }
+        id = v;
+      }
+      if (id) return id;
+    }
+    return null;
   }
 
   function resolveAwemeId(el, root) {
@@ -467,20 +528,30 @@
       const id = awemeIdFromNode(root);
       if (id) return id;
     }
-    let p = el;
-    for (let i = 0; p && i < 25; i++, p = p.parentElement) {
-      const id = awemeIdFromNode(p);
-      if (id) return id;
-    }
+    const chain = awemeIdFromChain(el, 25);
+    if (chain) return chain;
+    const near = awemeIdFromNearby(el, 14);
+    if (near) return near;
     const m = location.pathname.match(/\/video\/(\d+)/);
     if (m) return m[1];
     try {
-      const mid = new URLSearchParams(location.search).get('modal_id');
-      if (mid && /^\d+$/.test(mid)) return mid;
+      const sp = new URLSearchParams(location.search);
+      for (const k of ['modal_id', 'aweme_id', 'vid']) {
+        const mid = sp.get(k);
+        if (mid && /^\d{6,}$/.test(mid)) return mid;
+      }
     } catch (_) {
       /* ignore */
     }
     return null;
+  }
+
+  // 搜索结果卡片：只从卡片自身的祖先链（含 <a href="/video/<id>">）解析，绝不回退到页面 URL，
+  // 否则弹窗打开时会把所有卡片都当成弹窗里的视频。
+  function resolveCardAwemeId(el) {
+    const id = awemeIdFromChain(el, 18);
+    if (id) return id;
+    return awemeIdFromNearby(el, 10);
   }
 
   // 主页数据：优先按 URL 里的 sec_uid 精确匹配（避免把上一个用户的数据写到新用户主页上）
@@ -534,9 +605,15 @@
 
     if (rec.type === 'videoLike' || rec.type === 'videoCollect') {
       if (rec.type === 'videoLike' ? !s.videoLike : !s.videoCollect) return null;
-      const ctx = videoContextFor(rec.el);
-      if (!ctx) return null;
-      const id = resolveAwemeId(rec.el, ctx.root);
+      let id;
+      if (rec.card) {
+        // 搜索结果 / 信息流卡片：仅按卡片自身关联的 aweme_id 替换点赞数（不受视口与当前播放视频限制）
+        id = resolveCardAwemeId(rec.el);
+      } else {
+        const ctx = videoContextFor(rec.el);
+        if (!ctx) return null;
+        id = resolveAwemeId(rec.el, ctx.root);
+      }
       if (!id) return null;
       const st = state.awemeStats.get(id);
       if (!st) return null;
@@ -683,12 +760,32 @@
     }
   }
 
+  // 搜索页 / 精选页的结果卡片：点赞数显示在 InfoBar 的 like-count 容器里
+  function scanCardLikes() {
+    let cards;
+    try {
+      cards = Array.from(document.querySelectorAll(CARD_LIKE_SEL));
+    } catch (_) {
+      return;
+    }
+    for (const box of cards) {
+      if (box.closest && box.closest(VIDEO_DIGG_SEL)) continue;
+      const leaf = findCountLeaf(box, false);
+      if (!leaf) continue;
+      let rec = dataTracked.get(leaf);
+      if (!rec) rec = trackData(leaf, 'videoLike');
+      rec.card = true;
+      applyDataTo(rec);
+    }
+  }
+
   function discoverData() {
     try {
       scanStatButton(VIDEO_DIGG_SEL, 'videoLike');
       scanStatButton(VIDEO_COLLECT_SEL, 'videoCollect');
       scanProfileStat(PROFILE_LIKE_SEL, 'profileLikes');
       scanProfileStat(PROFILE_FANS_SEL, 'profileFans');
+      scanCardLikes();
     } catch (_) {
       /* ignore */
     }
@@ -728,7 +825,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['data-e2e', 'data-e2e-vid'],
+        attributeFilter: ['data-e2e', 'data-e2e-vid', 'data-e2e-aweme-id'],
       });
     } catch (_) {
       /* ignore */
