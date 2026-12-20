@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "抖音直播实时在线人数",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "TheStar635（酷安）",
-  "description": "在抖音网页版直播间中，用实时、精确的在线观众人数替换原本显示的在线人数。",
+  "description": "在抖音网页版显示直播间实时在线人数，并用实际点赞/收藏数、完整获赞量/粉丝数替换页面原显示（各项可独立开关）。",
   "minimum_chrome_version": "111",
   "icons": {
     "16": "icons/icon16.png",

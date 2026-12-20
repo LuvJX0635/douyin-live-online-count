@@ -2,13 +2,30 @@
 (() => {
   'use strict';
 
-  const DEFAULTS = { enabled: true, format: 'exact' };
+  const DEFAULTS = {
+    enabled: true,
+    format: 'exact',
+    videoLike: true,
+    videoCollect: true,
+    profileLikes: true,
+    profileFans: true,
+  };
+  const SWITCH_KEYS = ['enabled', 'videoLike', 'videoCollect', 'profileLikes', 'profileFans'];
+  const DATA_NAMES = {
+    videoLike: '点赞',
+    videoCollect: '收藏',
+    profileLikes: '获赞',
+    profileFans: '粉丝',
+  };
   const $ = (sel) => document.querySelector(sel);
 
   let settings = Object.assign({}, DEFAULTS);
 
   function render() {
-    $('#enabled').checked = !!settings.enabled;
+    SWITCH_KEYS.forEach((k) => {
+      const el = document.getElementById(k);
+      if (el) el.checked = !!settings[k];
+    });
     document.querySelectorAll('.seg-item').forEach((btn) => {
       const on = btn.dataset.format === settings.format;
       btn.classList.toggle('active', on);
@@ -36,8 +53,14 @@
     render();
   }
 
-  $('#enabled').addEventListener('change', (e) => {
-    save({ enabled: !!e.target.checked });
+  SWITCH_KEYS.forEach((k) => {
+    const el = document.getElementById(k);
+    if (!el) return;
+    el.addEventListener('change', (e) => {
+      const patch = {};
+      patch[k] = !!e.target.checked;
+      save(patch);
+    });
   });
 
   document.querySelectorAll('.seg-item').forEach((btn) => {
@@ -77,8 +100,20 @@
       if (!res || !res.ok) throw new Error('no res');
 
       const targets = Array.isArray(res.targets) ? res.targets : [];
+      const dataTargets = Array.isArray(res.dataTargets) ? res.dataTargets : [];
       if (!targets.length) {
-        setStatus('', '当前页面没有检测到「在线观众」栏：请进入抖音直播间（live.douyin.com/房间号）后再试。');
+        if (dataTargets.length) {
+          const parts = [];
+          const seen = {};
+          dataTargets.forEach((t) => {
+            if (seen[t.type]) return;
+            seen[t.type] = true;
+            parts.push(`${DATA_NAMES[t.type] || t.type} ${t.text}`);
+          });
+          setStatus('ok', `已生效：${parts.join(' · ')}（已替换页面原显示）。`);
+          return;
+        }
+        setStatus('', '当前页面没有检测到直播间在线观众、视频点赞/收藏或主页数据：请进入抖音直播间、视频页或用户主页后再试。');
         return;
       }
       const first = targets.find((t) => t.value != null);
@@ -90,7 +125,7 @@
         setStatus('warn', '已找到「在线观众」栏，正在等待直播间的统计推送…');
       }
     } catch (_) {
-      setStatus('', '当前标签页不是抖音直播间，或页面尚未加载完成。');
+      setStatus('', '当前标签页不是抖音页面，或页面尚未加载完成。');
     }
   }
 

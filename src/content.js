@@ -13,22 +13,51 @@
 
   const MSG_KEY = '__dy_live_online__';
   const ATTR = 'data-dy-live-online';
-  const DEFAULTS = { enabled: true, format: 'exact' }; // format: exact | compact | unit
+  const DATA_ATTR = 'data-dy-stat-replaced';
+  const DEFAULTS = {
+    enabled: true,
+    format: 'exact', // format: exact | compact | unit
+    videoLike: true, // 视频实际点赞数
+    videoCollect: true, // 视频实际收藏数
+    profileLikes: true, // 主页完整获赞量
+    profileFans: true, // 主页完整粉丝数
+  };
   const TICK_MS = 700;
   const FALLBACK_EVERY = 5; // 每 5 个 tick 才做一次全页文案兜底匹配
 
   // data-e2e 标记：抖音「在线观众」栏里显示人数的那个 div
   const PRIMARY_SELECTOR = '[data-e2e="live-room-audience"]';
 
+  // 视频 / 主页数据节点
+  const VIDEO_DIGG_SEL = '[data-e2e="video-player-digg"]';
+  const VIDEO_COLLECT_SEL = '[data-e2e="video-player-collect"]';
+  const PROFILE_LIKE_SEL = '[data-e2e="user-info-like"]';
+  const PROFILE_FANS_SEL = '[data-e2e="user-info-fans"]';
+  const ACTIVE_VIDEO_SEL = '[data-e2e="feed-active-video"]';
+  const STAT_TEXT_RE = /^(?:约\s*)?\d[\d.,]*\s*[万亿wW]?\s*\+?$/;
+
+  const DATA_LABELS = {
+    videoLike: '实际点赞数',
+    videoCollect: '实际收藏数',
+    profileLikes: '实际获赞量',
+    profileFans: '实际粉丝数',
+  };
+
   const state = {
     settings: Object.assign({}, DEFAULTS),
     stats: null, // { displayValue, displayMiddle, displayShort, displayLong, displayVersion, incremental, isHidden, ts }
+    awemeStats: new Map(), // aweme_id -> { digg, collect, comment, share }
+    userStats: new Map(), // sec_uid -> { follower, totalFavorited, following, awemeCount, nickname }
+    lastUserId: null,
     lastHref: location.href,
     tick: 0,
   };
 
   /** @type {Map<Element, {el:Element, origText:string, ownText:string|null, origTitle:string|null, weSetTitle:boolean, observer:MutationObserver}>} */
   const tracked = new Map();
+
+  /** @type {Map<Element, {el:Element, type:string, origText:string, ownText:string|null, origTitle:string|null, weSetTitle:boolean, observer:MutationObserver|null}>} */
+  const dataTracked = new Map();
 
   // ---------------------------------------------------------------------------
   // 数字格式化
@@ -382,6 +411,347 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 视频点赞 / 收藏 与 主页获赞 / 粉丝：用接口返回的真实数值替换原显示
+  // ---------------------------------------------------------------------------
+
+  function isNonNegInt(v) {
+    return typeof v === 'number' && isFinite(v) && v >= 0 && Math.floor(v) === v;
+  }
+
+  function visibleInViewport(el) {
+    try {
+      if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+      const r = el.getBoundingClientRect();
+      if (!r || r.width < 2 || r.height < 2) return false;
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (!vw || !vh) return false;
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      return cx >= 0 && cx <= vw && cy >= 0 && cy <= vh;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // 返回当前激活视频的上下文；不在激活视频里（如弹窗里预加载的相邻视频）返回 null
+  function videoContextFor(el) {
+    let roots = [];
+    try {
+      roots = Array.from(document.querySelectorAll(ACTIVE_VIDEO_SEL));
+    } catch (_) {
+      roots = [];
+    }
+    if (roots.length) {
+      const root = el.closest ? el.closest(ACTIVE_VIDEO_SEL) : null;
+      return root ? { root } : null;
+    }
+    // 没有 feed-active-video（如视频详情页 /video/<id>）：只认视口内的按钮
+    if (!visibleInViewport(el)) return null;
+    return { root: null };
+  }
+
+  function awemeIdFromNode(node) {
+    if (!node || !node.getAttribute) return null;
+    const v = node.getAttribute('data-e2e-vid');
+    if (v && /^\d+$/.test(v)) return v;
+    const cn = typeof node.className === 'string' ? node.className : '';
+    const m = cn.match(/(?:^|\s)video_(\d+)(?:\s|$)/);
+    return m ? m[1] : null;
+  }
+
+  function resolveAwemeId(el, root) {
+    if (root) {
+      const id = awemeIdFromNode(root);
+      if (id) return id;
+    }
+    let p = el;
+    for (let i = 0; p && i < 25; i++, p = p.parentElement) {
+      const id = awemeIdFromNode(p);
+      if (id) return id;
+    }
+    const m = location.pathname.match(/\/video\/(\d+)/);
+    if (m) return m[1];
+    try {
+      const mid = new URLSearchParams(location.search).get('modal_id');
+      if (mid && /^\d+$/.test(mid)) return mid;
+    } catch (_) {
+      /* ignore */
+    }
+    return null;
+  }
+
+  // 主页数据：优先按 URL 里的 sec_uid 精确匹配（避免把上一个用户的数据写到新用户主页上）
+  function resolveProfileUser() {
+    let uid = '';
+    try {
+      const m = location.pathname.match(/\/user\/([^\/?#]+)/);
+      if (m) uid = decodeURIComponent(m[1]);
+    } catch (_) {
+      uid = '';
+    }
+    if (uid && uid !== 'self') {
+      return state.userStats.get(uid) || null;
+    }
+    if (state.lastUserId) {
+      const u = state.userStats.get(state.lastUserId);
+      if (u) return u;
+    }
+    if (state.userStats.size === 1) return state.userStats.values().next().value;
+    return null;
+  }
+
+  // 在按钮/信息块里找到显示数字的叶子节点
+  function findCountLeaf(root, numericOnly) {
+    if (!root || root.nodeType !== 1) return null;
+    const leaves = [];
+    const walk = (el, depth) => {
+      if (depth > 4) return;
+      const kids = el.children || [];
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        if (k.childElementCount === 0) {
+          const t = (k.textContent || '').trim();
+          if (t) leaves.push(k);
+        } else {
+          walk(k, depth + 1);
+        }
+      }
+    };
+    walk(root, 0);
+    for (let i = leaves.length - 1; i >= 0; i--) {
+      if (STAT_TEXT_RE.test((leaves[i].textContent || '').trim())) return leaves[i];
+    }
+    if (numericOnly) return null;
+    return leaves.length ? leaves[leaves.length - 1] : null;
+  }
+
+  function computeDataText(rec) {
+    const s = state.settings;
+    const orig = rec.origText || '';
+
+    if (rec.type === 'videoLike' || rec.type === 'videoCollect') {
+      if (rec.type === 'videoLike' ? !s.videoLike : !s.videoCollect) return null;
+      const ctx = videoContextFor(rec.el);
+      if (!ctx) return null;
+      const id = resolveAwemeId(rec.el, ctx.root);
+      if (!id) return null;
+      const st = state.awemeStats.get(id);
+      if (!st) return null;
+      const v = rec.type === 'videoLike' ? st.digg : st.collect;
+      if (!isNonNegInt(v)) return null;
+      if (v === 0 && !/\d/.test(orig)) return null; // 原显示是“赞/收藏”占位文案且实际为 0 时，保留原样
+      return fmtExact(v);
+    }
+
+    if (rec.type === 'profileLikes' || rec.type === 'profileFans') {
+      if (rec.type === 'profileLikes' ? !s.profileLikes : !s.profileFans) return null;
+      const u = resolveProfileUser();
+      if (!u) return null;
+      const v = rec.type === 'profileLikes' ? u.totalFavorited : u.follower;
+      if (!isNonNegInt(v)) return null;
+      if (v === 0 && !/\d/.test(orig)) return null;
+      return fmtExact(v);
+    }
+
+    return null;
+  }
+
+  function buildDataTitle(rec, text) {
+    const label = DATA_LABELS[rec.type] || '实际数值';
+    const parts = [`${label}：${text}`];
+    const orig = rec.origText || '';
+    if (orig && orig.replace(/\s/g, '') !== text.replace(/\s/g, '')) {
+      parts.push(`抖音原显示：${orig}`);
+    }
+    return parts.join(' · ');
+  }
+
+  function restoreDataTitle(rec) {
+    if (!rec.weSetTitle) return;
+    try {
+      if (rec.origTitle == null) rec.el.removeAttribute('title');
+      else rec.el.setAttribute('title', rec.origTitle);
+    } catch (_) {
+      /* ignore */
+    }
+    rec.weSetTitle = false;
+  }
+
+  function applyDataTo(rec) {
+    const el = rec.el;
+    if (!el.isConnected) {
+      untrackData(rec);
+      return;
+    }
+    const raw = el.textContent || '';
+    if (raw !== rec.ownText) {
+      // 页面写入了新的原始文案，记录下来
+      rec.origText = raw.trim();
+    }
+
+    const next = computeDataText(rec);
+
+    if (next == null) {
+      if (rec.ownText != null && raw === rec.ownText) {
+        setRawText(el, rec.origText);
+      }
+      rec.ownText = null;
+      if (el.getAttribute(DATA_ATTR) === '1') el.removeAttribute(DATA_ATTR);
+      restoreDataTitle(rec);
+      return;
+    }
+
+    if (raw !== next) setRawText(el, next);
+    rec.ownText = next;
+    if (el.getAttribute(DATA_ATTR) !== '1') el.setAttribute(DATA_ATTR, '1');
+    try {
+      const title = buildDataTitle(rec, next);
+      if (el.getAttribute('title') !== title) el.setAttribute('title', title);
+      rec.weSetTitle = true;
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  function scheduleDataApply(rec) {
+    queueMicrotask(() => {
+      if (dataTracked.get(rec.el) === rec) applyDataTo(rec);
+    });
+  }
+
+  function trackData(el, type) {
+    const rec = {
+      el,
+      type,
+      origText: (el.textContent || '').trim(),
+      ownText: null,
+      origTitle: el.getAttribute('title'),
+      weSetTitle: false,
+      observer: null,
+    };
+    try {
+      rec.observer = new MutationObserver(() => scheduleDataApply(rec));
+      rec.observer.observe(el, { childList: true, characterData: true, subtree: true });
+    } catch (_) {
+      rec.observer = null;
+    }
+    dataTracked.set(el, rec);
+    return rec;
+  }
+
+  function untrackData(rec) {
+    try {
+      if (rec.observer) rec.observer.disconnect();
+    } catch (_) {
+      /* ignore */
+    }
+    dataTracked.delete(rec.el);
+  }
+
+  function scanStatButton(sel, type) {
+    let btns;
+    try {
+      btns = Array.from(document.querySelectorAll(sel));
+    } catch (_) {
+      return;
+    }
+    for (const btn of btns) {
+      const leaf = findCountLeaf(btn, false);
+      if (!leaf) continue;
+      let rec = dataTracked.get(leaf);
+      if (!rec) rec = trackData(leaf, type);
+      applyDataTo(rec);
+    }
+  }
+
+  function scanProfileStat(sel, type) {
+    let roots;
+    try {
+      roots = Array.from(document.querySelectorAll(sel));
+    } catch (_) {
+      return;
+    }
+    for (const root of roots) {
+      const leaf = findCountLeaf(root, true);
+      if (!leaf) continue;
+      let rec = dataTracked.get(leaf);
+      if (!rec) rec = trackData(leaf, type);
+      applyDataTo(rec);
+    }
+  }
+
+  function discoverData() {
+    try {
+      scanStatButton(VIDEO_DIGG_SEL, 'videoLike');
+      scanStatButton(VIDEO_COLLECT_SEL, 'videoCollect');
+      scanProfileStat(PROFILE_LIKE_SEL, 'profileLikes');
+      scanProfileStat(PROFILE_FANS_SEL, 'profileFans');
+    } catch (_) {
+      /* ignore */
+    }
+    for (const rec of Array.from(dataTracked.values())) {
+      if (!rec.el.isConnected) untrackData(rec);
+    }
+  }
+
+  function applyDataAll() {
+    for (const rec of Array.from(dataTracked.values())) applyDataTo(rec);
+    discoverData();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 网页接口数据类型（视频统计 / 用户主页数据）
+  // ---------------------------------------------------------------------------
+
+  function onAwemeStats(data) {
+    if (!data || typeof data !== 'object') return;
+    let changed = false;
+    for (const id of Object.keys(data)) {
+      const item = data[id];
+      if (!/^\d+$/.test(id) || !item || typeof item !== 'object') continue;
+      const prev = state.awemeStats.get(id);
+      const next = Object.assign({}, prev || {});
+      if (isNonNegInt(item.digg)) next.digg = item.digg;
+      if (isNonNegInt(item.collect)) next.collect = item.collect;
+      if (isNonNegInt(item.comment)) next.comment = item.comment;
+      if (isNonNegInt(item.share)) next.share = item.share;
+      state.awemeStats.set(id, next);
+      changed = true;
+    }
+    while (state.awemeStats.size > 4000) {
+      const first = state.awemeStats.keys().next().value;
+      state.awemeStats.delete(first);
+    }
+    if (changed) applyDataAll();
+  }
+
+  function onUserStats(data) {
+    if (!data || typeof data !== 'object') return;
+    let changed = false;
+    let last = null;
+    for (const sec of Object.keys(data)) {
+      const item = data[sec];
+      if (typeof sec !== 'string' || sec.length < 10 || !item || typeof item !== 'object') continue;
+      const prev = state.userStats.get(sec);
+      const next = Object.assign({}, prev || {});
+      if (isNonNegInt(item.follower)) next.follower = item.follower;
+      if (isNonNegInt(item.totalFavorited)) next.totalFavorited = item.totalFavorited;
+      if (isNonNegInt(item.following)) next.following = item.following;
+      if (typeof item.nickname === 'string' && item.nickname) next.nickname = item.nickname;
+      state.userStats.set(sec, next);
+      last = sec;
+      changed = true;
+    }
+    while (state.userStats.size > 2000) {
+      const first = state.userStats.keys().next().value;
+      state.userStats.delete(first);
+    }
+    if (last) state.lastUserId = last;
+    if (changed) applyDataAll();
+  }
+
   window.addEventListener('message', (ev) => {
     if (ev.source !== window) return;
     const d = ev.data;
@@ -389,6 +759,18 @@
     if (d.kind === 'stats' && d.data) {
       try {
         onStatsMessage(d.data);
+      } catch (_) {
+        /* ignore */
+      }
+    } else if (d.kind === 'awemeStats' && d.data) {
+      try {
+        onAwemeStats(d.data);
+      } catch (_) {
+        /* ignore */
+      }
+    } else if (d.kind === 'userStats' && d.data) {
+      try {
+        onUserStats(d.data);
       } catch (_) {
         /* ignore */
       }
@@ -406,6 +788,7 @@
         if (v && typeof v === 'object') {
           state.settings = Object.assign({}, DEFAULTS, v);
           applyAll();
+          applyDataAll();
         }
       });
     } catch (_) {
@@ -423,7 +806,10 @@
           changed = true;
         }
       }
-      if (changed) applyAll();
+      if (changed) {
+        applyAll();
+        applyDataAll();
+      }
     });
   } catch (_) {
     /* ignore */
@@ -438,6 +824,12 @@
         const v = usableValue(state.stats);
         values.push({ value: v, text: rec.el.textContent, orig: rec.origText });
       }
+      const dataTargets = [];
+      for (const rec of dataTracked.values()) {
+        if (!rec.el.isConnected) continue;
+        if (rec.ownText == null) continue; // 仅统计已生效（已替换）的节点
+        dataTargets.push({ type: rec.type, text: rec.el.textContent, orig: rec.origText });
+      }
       sendResponse({
         ok: true,
         href: location.href,
@@ -446,6 +838,7 @@
         hasStats: !!state.stats,
         stats: state.stats,
         targets: values,
+        dataTargets,
       });
     });
   } catch (_) {
@@ -462,8 +855,10 @@
       if (location.href !== state.lastHref) {
         state.lastHref = location.href;
         resetRoomState();
+        applyDataAll();
       }
       discover(false);
+      discoverData();
     } catch (_) {
       /* ignore */
     }
@@ -471,6 +866,7 @@
 
   loadSettings();
   discover(true);
+  discoverData();
   setInterval(onTick, TICK_MS);
   window.addEventListener('popstate', () => {
     try {
@@ -478,6 +874,7 @@
         state.lastHref = location.href;
         resetRoomState();
         discover(true);
+        applyDataAll();
       }
     } catch (_) {
       /* ignore */

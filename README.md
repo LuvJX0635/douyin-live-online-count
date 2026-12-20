@@ -1,8 +1,9 @@
 # 抖音直播实时在线人数 · Douyin Live Online Count
 
-> 一个 Edge / Chromium 浏览器扩展：在抖音网页版直播间里，把「在线观众」栏原本的 `1.2万` 式人数，替换成**实时、精确的在线人数**（如 `12,345`）。
+> 一个 Edge / Chromium 浏览器扩展：在抖音网页版中，把页面上的缩写数字原位替换成**真实数值**——
+> 直播间「在线观众」的实时精确在线人数（`1.2万` → `12,345`）、视频的实际点赞数 / 收藏数（`2.8万` → `28,324`、`9106` → `9,106`）、用户主页的完整获赞量 / 粉丝数（`2248.9万` → `22,489,042`、`130.0万` → `1,276,902`）。各项功能均可独立开关。
 
-[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.1-fe2c55)
+[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.2-fe2c55)
 
 > 作者：**酷安：TheStar635** · GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
 
@@ -11,6 +12,8 @@
 
 ## 特性
 
+### 直播间：实时在线人数
+
 - **原位替换**：只用精确数字替换直播间右侧聊天面板顶部「在线观众 · 1.2万」里的数字节点（`data-e2e="live-room-audience"`），位置、字号、样式保持不变
 - **数据精确**：数据来自抖音直播间 IM 实时推送的统计消息 `WebcastRoomStatsMessage` 中的 `display_value` 字段（精确在线人数），而不是从 `1.2万` 这种缩写文案反推
 - **实时刷新**：每收到一条统计推送立即更新；被 React 重新渲染覆盖后会在同一帧内写回；SPA 切换房间时自动清空上一房间的数值
@@ -18,6 +21,19 @@
 - **多种显示格式**：`12,345`（精确数字，默认）/ `1.2万`（紧凑）/ `12,345 人在线`（带单位），可在弹窗中切换
 - **防错处理**：忽略乱序旧版本推送；当 `display_value` 与抖音官方文案明显矛盾时不采用；主播隐藏在线人数（`is_hidden`）时恢复原始显示；未收到推送前不臆测数字
 - **支持「人看过」模式**：当抖音该位置显示为「xx人看过」时，自动替换为「12,345 人在线」
+
+### 视频页：实际点赞数 / 收藏数（v1.0.2 新增）
+
+- **原位替换**：视频播放页（`/video/<id>`）、视频弹窗、视频流中，把点赞按钮与收藏按钮上的缩写数字（如 `2.8万`、`9106`）替换成接口返回的真实计数：`28,324`、`9,106`
+- **只替换当前正在看的视频**：弹窗里预加载的相邻视频不会被改动；滑动切换后自动跟随激活视频（`data-e2e="feed-active-video"` → `data-e2e-vid`）
+- **按 `aweme_id` 精确对应**：从页面自身接口响应（`aweme/detail`、`aweme/post`、`aweme/related`、`module/feed` 等）中读取 `statistics.digg_count` / `statistics.collect_count`，拿不到就不改
+- **两个独立开关**：点赞数、收藏数可分别开启 / 关闭
+
+### 用户主页：完整获赞量 / 粉丝数（v1.0.2 新增）
+
+- **原位替换**：他人主页（`/user/<sec_uid>`）顶部信息栏的「获赞」「粉丝」两处缩写数字（如 `2248.9万`、`130.0万`）替换成接口返回的完整整数：`22,489,042`、`1,276,902`
+- **按 `sec_uid` 精确对应**：读取 `user/profile/other` 等接口里的 `total_favorited` / `follower_count`；SPA 切换到另一位用户主页时，不会把上一个用户的数字写过去
+- **两个独立开关**：获赞量、粉丝数可分别开启 / 关闭
 
 ## 安装（Edge，约 30 秒）
 
@@ -40,9 +56,13 @@
 | 精确数字（默认） | `12,345`，千分位分隔的精确在线人数 |
 | 紧凑 | `1.2万`，和抖音风格一致的缩写 |
 | 带单位 | `12,345 人在线` |
+| 视频 · 实际点赞数 | 独立开关；在视频页 / 视频弹窗把点赞数替换为真实计数（如 `28,324`） |
+| 视频 · 实际收藏数 | 独立开关；把收藏数替换为真实计数（如 `9,106`） |
+| 主页 · 完整获赞量 | 独立开关；在用户主页把获赞量替换为完整整数（如 `22,489,042`） |
+| 主页 · 完整粉丝数 | 独立开关；把粉丝数替换为完整整数（如 `1,276,902`） |
 
-- 鼠标悬停在数字上可以看到：实时在线人数、抖音原显示文案、数据更新时间
-- 弹窗底部会显示当前标签页的状态（是否找到「在线观众」栏、是否已收到推送数据）
+- 鼠标悬停在数字上可以看到：真实数值与抖音原显示文案（直播间数字还包含数据更新时间）
+- 弹窗底部会显示当前标签页的状态（是否找到「在线观众」栏、是否已收到推送数据、视频 / 主页数据是否已生效）
 
 ## 工作原理
 
@@ -69,6 +89,14 @@
    - 每个被替换的节点单独挂 `MutationObserver`，React 重渲染覆盖后立刻写回；
    - 每 700ms 轻量检查一次节点是否还在（SPA 切换房间时清空旧房间数值）。
 
+5. **视频与主页数据（v1.0.2）**：
+   - `src/inject.js` 同时对 XHR / `fetch` 旁听匹配 `/aweme/vN/web/` 的接口响应，递归提取两类数据并通过 `postMessage` 发送：
+     - `aweme_id → statistics.digg_count / collect_count`（来自 `aweme/detail`、`aweme/post`、`aweme/related`、`module/feed` 等）
+     - `sec_uid → follower_count / total_favorited`（来自 `user/profile/other` 等，以及视频作者对象）
+   - `src/content.js` 按 `data-e2e` 定位节点：`video-player-digg`、`video-player-collect`（只处理当前激活视频 `feed-active-video` / 视口内按钮）、`user-info-like`、`user-info-fans`；
+   - 用 `aweme_id` / `sec_uid` 精确匹配到数据后才替换原位置的数字文本（千分位整数），匹配不到或开关关闭时保持页面原显示；
+   - 数据按 id 缓存（不按展示顺序猜测），避免不同视频 / 不同用户之间串数据。
+
 ## 目录结构
 
 ```
@@ -82,11 +110,11 @@
 │   ├── popup.css
 │   └── popup.js               # 开关、显示格式、当前页状态
 ├── src/
-│   ├── inject.js              # MAIN world：旁听 WebSocket，解析 WebcastRoomStatsMessage
-│   ├── content.js             # ISOLATED world：定位「在线观众」节点并实时替换
+│   ├── inject.js              # MAIN world：旁听 WebSocket / XHR / fetch，解析直播统计与视频/主页数据
+│   ├── content.js             # ISOLATED world：定位在线观众、点赞/收藏、获赞/粉丝节点并原位替换
 │   └── content.css            # 等宽数字，避免数字跳动
 ├── tests/
-│   └── extension-test.js      # jsdom 自动化测试（合成 gzip PushFrame 推送帧）
+│   └── extension-test.js      # jsdom 自动化测试（合成直播推送帧 + 模拟视频/主页接口响应）
 ├── .github/workflows/test.yml # GitHub Actions：每次 push 运行测试
 ├── package.json
 └── LICENSE                    # MIT
@@ -94,7 +122,7 @@
 
 ## 开发与测试
 
-测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 20 项断言：替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验、弹窗状态接口，以及弹窗页的作者信息与版本号显示。
+测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 38 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
 
 ```bash
 npm install
@@ -105,12 +133,14 @@ npm test
 
 ## 更新日志
 
+- **v1.0.2**（本地测试版，未发布）：新增「视频 · 实际点赞数 / 实际收藏数」原位替换（视频详情页 / 视频弹窗 / 视频流）；新增「主页 · 完整获赞量 / 完整粉丝数」原位替换；四个功能均为独立开关；弹窗新增对应开关与状态提示；新增 18 项测试（共 38 项）。
 - **v1.0.1**：弹窗页底部新增作者信息「酷安：TheStar635」与版本号显示；`manifest.json` / `package.json` 补充作者字段；新增 2 项弹窗页测试。
 - **v1.0.0**：首个版本。
 
 ## 常见问题
 
 - **数字没变化？** 确认打开的是 `live.douyin.com/房间号` 的直播间页面；刷新一次页面；点扩展图标看弹窗状态提示。
+- **视频点赞 / 收藏数、主页获赞 / 粉丝数没变化？** 这些数字要等页面自己把接口数据拉回来之后才替换（通常页面打开后几秒内），在此之前保持原显示；另外确认对应开关是开启的。若页面刚加载完就切换了视频，稍等片刻或刷新一次即可。
 - **为什么刚进直播间时还是「1.2万」？** 抖音的统计推送是按周期下发的，收到第一条推送后就会变成精确人数（通常几秒内）。在此之前不会臆测数字。
 - **看到的是「12,345」而不是「1.2万」？** 这是默认的「精确数字」格式；想要缩写可在弹窗里切到「紧凑」。
 - **主播关闭了在线人数显示？** 消息里 `is_hidden=true` 时会自动恢复抖音原始显示，不做替换。

@@ -11,7 +11,7 @@
     <img class="logo" src="../icons/icon48.png" alt="" />
     <div>
       <h1>抖音直播实时在线人数</h1>
-      <p class="sub">替换直播间「在线观众」栏的原显示内容</p>
+      <p class="sub">直播间在线人数 · 视频点赞/收藏 · 主页获赞/粉丝</p>
     </div>
   </header>
 
@@ -37,14 +37,36 @@
     </div>
   </section>
 
+  <section class="card card-gap">
+    <label class="row switch-row" for="videoLike">
+      <span class="label">视频 · 实际点赞数</span>
+      <input type="checkbox" id="videoLike" class="switch" />
+    </label>
+    <label class="row switch-row" for="videoCollect">
+      <span class="label">视频 · 实际收藏数</span>
+      <input type="checkbox" id="videoCollect" class="switch" />
+    </label>
+  </section>
+
+  <section class="card card-gap">
+    <label class="row switch-row" for="profileLikes">
+      <span class="label">主页 · 完整获赞量</span>
+      <input type="checkbox" id="profileLikes" class="switch" />
+    </label>
+    <label class="row switch-row" for="profileFans">
+      <span class="label">主页 · 完整粉丝数</span>
+      <input type="checkbox" id="profileFans" class="switch" />
+    </label>
+  </section>
+
   <section class="status" id="statusBox">
     <span class="dot" id="statusDot"></span>
     <span id="statusText">正在读取当前页面状态…</span>
   </section>
 
   <p class="note">
-    数值取自直播间 IM 实时推送的 <code>display_value</code>，每收到一条统计推送立即刷新；
-    还没收到推送时保留页面原始显示。
+    直播间数值取自 IM 实时推送；视频/主页数值取自抖音页面接口返回的真实字段，获取到后替换原显示位置（如“2.8万”→ 实际数字）；
+    尚未获取到数据或对应开关关闭时，保留页面原始显示。
   </p>
 
   <footer class="foot">

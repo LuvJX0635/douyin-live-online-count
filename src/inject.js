@@ -346,6 +346,144 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 3) 旁听抖音网页版数据接口：视频统计（点赞 / 收藏）与用户主页（获赞 / 粉丝）
+  //
+  //   抖音网页版的数据来自若干 /aweme/vN/web/... 接口（aweme/detail、aweme/post、
+  //   aweme/related、module/feed、user/profile/other 等）。这里只“旁听”：
+  //   在 XHR / fetch 拿到响应后读取 JSON，把其中的
+  //     aweme_id → statistics{digg_count, collect_count, ...}
+  //     sec_uid  → {follower_count, total_favorited, ...}
+  //   通过 window.postMessage 交给 content.js。不修改、不延迟页面自身的请求。
+  // ---------------------------------------------------------------------------
+
+  const AWEME_API_RE = /\/aweme\/v\d+\/web\//i;
+  const seenAweme = Object.create(null);
+  const seenUser = Object.create(null);
+
+  function numOrNull(v) {
+    if (typeof v === 'number' && isFinite(v) && v >= 0) return Math.floor(v);
+    if (typeof v === 'string' && /^\d{1,15}$/.test(v)) {
+      const n = Number(v);
+      if (isFinite(n)) return n;
+    }
+    return null;
+  }
+
+  // 递归扫描 JSON：找出所有带 statistics 的 aweme，以及带 follower_count / total_favorited 的用户对象
+  function collectWebData(root) {
+    const stats = Object.create(null);
+    const users = Object.create(null);
+    let visited = 0;
+    const stack = [root];
+    while (stack.length && visited < 80000) {
+      const cur = stack.pop();
+      visited++;
+      if (!cur || typeof cur !== 'object') continue;
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) {
+          const v = cur[i];
+          if (v && typeof v === 'object') stack.push(v);
+        }
+        continue;
+      }
+      try {
+        const st = cur.statistics;
+        if (st && typeof st === 'object') {
+          const idRaw = cur.aweme_id != null ? cur.aweme_id : cur.awemeId;
+          const id = idRaw != null ? String(idRaw) : '';
+          if (/^\d{6,}$/.test(id)) {
+            const rec = stats[id] || (stats[id] = {});
+            const d = numOrNull(st.digg_count);
+            if (d != null) rec.digg = d;
+            const c = numOrNull(st.collect_count);
+            if (c != null) rec.collect = c;
+            const cm = numOrNull(st.comment_count);
+            if (cm != null) rec.comment = cm;
+            const sh = numOrNull(st.share_count);
+            if (sh != null) rec.share = sh;
+          }
+        }
+        const sec = cur.sec_uid;
+        if (typeof sec === 'string' && sec.length >= 10) {
+          const f = numOrNull(cur.follower_count);
+          const tf = numOrNull(cur.total_favorited);
+          const fg = numOrNull(cur.following_count);
+          const ac = numOrNull(cur.aweme_count);
+          if (f != null || tf != null || fg != null) {
+            const u = users[sec] || (users[sec] = {});
+            if (f != null) u.follower = f;
+            if (tf != null) u.totalFavorited = tf;
+            if (fg != null) u.following = fg;
+            if (ac != null) u.awemeCount = ac;
+            if (typeof cur.nickname === 'string' && cur.nickname) u.nickname = cur.nickname;
+          }
+        }
+      } catch (_) {
+        /* ignore one weird node */
+      }
+      let keys;
+      try {
+        keys = Object.keys(cur);
+      } catch (_) {
+        continue;
+      }
+      for (let i = 0; i < keys.length; i++) {
+        const v = cur[keys[i]];
+        if (v && typeof v === 'object') stack.push(v);
+      }
+    }
+    return { stats, users };
+  }
+
+  function handleWebJson(json) {
+    if (!json || typeof json !== 'object') return;
+    let res;
+    try {
+      res = collectWebData(json);
+    } catch (_) {
+      return;
+    }
+
+    const outStats = {};
+    let hasStats = false;
+    for (const id in res.stats) {
+      const rec = res.stats[id];
+      if (rec.digg == null && rec.collect == null && rec.comment == null && rec.share == null) continue;
+      const sig = rec.digg + '|' + rec.collect + '|' + rec.comment + '|' + rec.share;
+      if (seenAweme[id] === sig) continue;
+      seenAweme[id] = sig;
+      outStats[id] = Object.assign({ id }, rec);
+      hasStats = true;
+    }
+    if (hasStats) post('awemeStats', outStats);
+
+    const outUsers = {};
+    let hasUsers = false;
+    for (const sec in res.users) {
+      const rec = res.users[sec];
+      const sig =
+        rec.follower + '|' + rec.totalFavorited + '|' + rec.following + '|' + rec.awemeCount + '|' + (rec.nickname || '');
+      if (seenUser[sec] === sig) continue;
+      seenUser[sec] = sig;
+      outUsers[sec] = Object.assign({ secUid: sec }, rec);
+      hasUsers = true;
+    }
+    if (hasUsers) post('userStats', outUsers);
+  }
+
+  function handleWebText(txt) {
+    if (typeof txt !== 'string' || txt.length < 2 || txt.length > 8000000) return;
+    if (txt.indexOf('aweme_id') < 0 && txt.indexOf('sec_uid') < 0 && txt.indexOf('follower_count') < 0) return;
+    let json;
+    try {
+      json = JSON.parse(txt);
+    } catch (_) {
+      return;
+    }
+    handleWebJson(json);
+  }
+
+  // ---------------------------------------------------------------------------
   // 1) 旁听 WebSocket
   // ---------------------------------------------------------------------------
 
@@ -392,7 +530,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2) 旁听 XHR（IM 轮询降级接口 /webcast/im/fetch/）
+  // 2) 旁听 XHR（IM 轮询降级接口 /webcast/im/fetch/，以及 /aweme/vN/web/... 数据接口）
   // ---------------------------------------------------------------------------
 
   const NativeXHR = window.XMLHttpRequest;
@@ -423,10 +561,65 @@
             }
           });
         }
+        if (!this.__dyWebApiHooked && AWEME_API_RE.test(url)) {
+          this.__dyWebApiHooked = true;
+          this.addEventListener('load', () => {
+            try {
+              const rt = this.responseType;
+              if (rt === 'json') {
+                handleWebJson(this.response);
+              } else if (rt === '' || rt === 'text') {
+                handleWebText(this.responseText);
+              }
+            } catch (_) {
+              /* ignore */
+            }
+          });
+        }
       } catch (_) {
         /* ignore */
       }
       return nativeSend.apply(this, arguments);
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2.1) 旁听 fetch（部分接口走 fetch）
+  // ---------------------------------------------------------------------------
+
+  const nativeFetch = window.fetch;
+  if (typeof nativeFetch === 'function') {
+    try {
+      window.fetch = function (input, init) {
+        const p = nativeFetch.apply(this || window, arguments);
+        try {
+          const url =
+            typeof input === 'string' ? input : input && typeof input.url === 'string' ? input.url : '';
+          if (AWEME_API_RE.test(url) && p && typeof p.then === 'function') {
+            p.then((resp) => {
+              try {
+                if (!resp || resp.ok === false) return;
+                const headers = resp.headers;
+                const ct = headers && typeof headers.get === 'function' ? headers.get('content-type') || '' : '';
+                if (ct && !/json|text\//i.test(ct)) return;
+                if (typeof resp.clone !== 'function') return;
+                const copy = resp.clone();
+                copy
+                  .text()
+                  .then(handleWebText)
+                  .catch(() => {});
+              } catch (_) {
+                /* ignore */
+              }
+            }).catch(() => {});
+          }
+        } catch (_) {
+          /* ignore */
+        }
+        return p;
+      };
+    } catch (_) {
+      /* ignore */
+    }
   }
 })();

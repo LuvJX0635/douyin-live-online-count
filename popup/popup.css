@@ -62,6 +62,10 @@ body {
   background: #fbfbfd;
 }
 
+.card + .card {
+  margin-top: 10px;
+}
+
 .row {
   display: flex;
   align-items: center;

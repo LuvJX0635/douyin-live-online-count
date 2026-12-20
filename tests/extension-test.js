@@ -115,9 +115,49 @@ function fireFrame(win, ws, buf) {
   ws.dispatchEvent({ type: 'message', data: ab });
 }
 
-function makeDom(html) {
+// 极简假 XHR：供 inject.js 的 open/send 钩子包装，测试里可手动回填响应并触发 load
+function FakeXHR() {
+  this._listeners = Object.create(null);
+  this.responseType = '';
+  this.responseText = '';
+  this.response = null;
+  this.readyState = 0;
+}
+FakeXHR.prototype.open = function (method, url) {
+  this.__url = String(url);
+  this.readyState = 1;
+};
+FakeXHR.prototype.send = function () {
+  this.readyState = 2;
+};
+FakeXHR.prototype.addEventListener = function (type, fn) {
+  (this._listeners[type] || (this._listeners[type] = [])).push(fn);
+};
+FakeXHR.prototype.removeEventListener = function (type, fn) {
+  const arr = this._listeners[type];
+  if (!arr) return;
+  const i = arr.indexOf(fn);
+  if (i >= 0) arr.splice(i, 1);
+};
+FakeXHR.prototype.__fire = function (type) {
+  const arr = this._listeners[type];
+  if (!arr) return;
+  for (const fn of arr.slice()) fn.call(this, { type });
+};
+
+function xhrRespond(win, url, body) {
+  const xhr = new win.XMLHttpRequest();
+  xhr.open('GET', url);
+  xhr.send();
+  const txt = typeof body === 'string' ? body : JSON.stringify(body);
+  xhr.responseText = txt;
+  if (xhr.responseType === 'json') xhr.response = JSON.parse(txt);
+  xhr.__fire('load');
+}
+
+function makeDom(html, opts = {}) {
   const dom = new JSDOM(html, {
-    url: 'https://live.douyin.com/923724221556',
+    url: opts.url || 'https://live.douyin.com/923724221556',
     runScripts: 'outside-only',
     pretendToBeVisual: true,
   });
@@ -130,6 +170,11 @@ function makeDom(html) {
   win.TextDecoder = globalThis.TextDecoder;
   win.TextEncoder = globalThis.TextEncoder;
   if (!win.queueMicrotask) win.queueMicrotask = (fn) => Promise.resolve().then(fn);
+
+  // jsdom 无法布局：所有元素默认给一个“在视口内”的矩形
+  win.Element.prototype.getBoundingClientRect = function () {
+    return { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30, x: 10, y: 10 };
+  };
 
   // chrome.* stub
   const storageListeners = [];
@@ -171,6 +216,19 @@ function makeDom(html) {
 
   FakeWebSocket.all = [];
   win.WebSocket = FakeWebSocket;
+  win.XMLHttpRequest = FakeXHR;
+
+  // 默认 fetch mock：测试可通过 win.__fetchRoutes[url] 注入响应体
+  win.__fetchRoutes = {};
+  win.fetch = function (input) {
+    const url = typeof input === 'string' ? input : input && input.url;
+    const body = win.__fetchRoutes[url] != null ? win.__fetchRoutes[url] : '';
+    return Promise.resolve({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      clone: () => ({ text: () => Promise.resolve(body) }),
+    });
+  };
 
   win.eval(injectCode);
   win.eval(contentCode);
@@ -441,6 +499,319 @@ const ROOM_HTML = `<!doctype html><html><body>
     });
     await test(`弹窗页版本号与 manifest 一致（v${manifest.version}）`, async () => {
       assert.strictEqual(win.document.querySelector('#version').textContent, 'v' + manifest.version);
+    });
+    win.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // v1.0.2 新增功能：视频实际点赞/收藏数、主页完整获赞/粉丝数
+  // -------------------------------------------------------------------------
+
+  const VIDEO_HTML = `<!doctype html><html><body>
+  <div data-e2e="video-detail">
+    <div data-e2e="player-container" class="wgoQOERl dfr1ZVT2 video_7706598533595499819 video-detail-container">
+      <div class="action-bar">
+        <div class="wn9Oh5bX" data-e2e-state="video-player-no-digged" data-e2e="video-player-digg">
+          <div class="nugcmtg3"><span role="img" class="semi-icon"><svg></svg></span></div>
+          <div class="Lr3l3ZEc wR7Bvky5 n1ekR9OB">2.8万</div>
+        </div>
+        <div class="EThJy8ra" data-e2e="video-player-collect">
+          <div class="gBYrMC0K"><span role="img" class="semi-icon"><svg></svg></span></div>
+          <div class="urITFwDq yGT9Bs63">9106</div>
+        </div>
+        <div class="shareBtn" data-e2e="video-player-share"><div class="ic"><svg></svg></div><div class="tx">4635</div></div>
+      </div>
+    </div>
+  </div></body></html>`;
+
+  console.log('\n[7] 视频页：实际点赞数 / 收藏数替换原显示（/video/<id> 详情页）');
+  {
+    const VIDEO_URL = 'https://www.douyin.com/video/7706598533595499819';
+    const VID = '7706598533595499819';
+    const DETAIL_API = `https://www.douyin.com/aweme/v1/web/aweme/detail/?device_platform=webapp&aweme_id=${VID}`;
+    const { win, storageListeners, runtimeListeners } = makeDom(VIDEO_HTML, { url: VIDEO_URL });
+    const diggEl = win.document.querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
+    const collEl = win.document.querySelector('[data-e2e="video-player-collect"] .urITFwDq');
+    const shareEl = win.document.querySelector('[data-e2e="video-player-share"] .tx');
+
+    await test('未收到接口数据时保留页面原显示', async () => {
+      assert.strictEqual(diggEl.textContent, '2.8万');
+      assert.strictEqual(collEl.textContent, '9106');
+      assert.strictEqual(diggEl.getAttribute('data-dy-stat-replaced'), null);
+    });
+
+    xhrRespond(win, DETAIL_API, {
+      status_code: 0,
+      aweme_detail: {
+        aweme_id: VID,
+        statistics: { digg_count: 28324, collect_count: 9106, comment_count: 632, share_count: 4635 },
+      },
+    });
+    await sleep(30);
+
+    await test('aweme/detail 接口 → 点赞 “2.8万” 替换为 28,324，收藏 “9106” 替换为 9,106', async () => {
+      assert.strictEqual(diggEl.textContent, '28,324');
+      assert.strictEqual(collEl.textContent, '9,106');
+      assert.strictEqual(diggEl.getAttribute('data-dy-stat-replaced'), '1');
+      assert.strictEqual(collEl.getAttribute('data-dy-stat-replaced'), '1');
+      assert.match(diggEl.getAttribute('title'), /实际点赞数：28,324/);
+      assert.match(diggEl.getAttribute('title'), /抖音原显示：2\.8万/);
+      assert.match(collEl.getAttribute('title'), /实际收藏数：9,106/);
+      assert.strictEqual(shareEl.textContent, '4635', '分享按钮不在本次替换范围，不能误改');
+    });
+
+    await test('接口里的其他 aweme_id 不会串到当前视频', async () => {
+      xhrRespond(win, DETAIL_API, {
+        aweme_list: [{ aweme_id: '9999999999999999999', statistics: { digg_count: 777, collect_count: 888 } }],
+      });
+      await sleep(30);
+      assert.strictEqual(diggEl.textContent, '28,324');
+      assert.strictEqual(collEl.textContent, '9,106');
+    });
+
+    await test('videoLike=false → 只还原本地点赞，收藏保持替换', async () => {
+      emitStorage(storageListeners, { videoLike: false });
+      assert.strictEqual(diggEl.textContent, '2.8万');
+      assert.strictEqual(diggEl.getAttribute('data-dy-stat-replaced'), null);
+      assert.strictEqual(collEl.textContent, '9,106');
+      emitStorage(storageListeners, { videoLike: true });
+      assert.strictEqual(diggEl.textContent, '28,324');
+    });
+
+    await test('videoCollect=false → 只还原本地收藏，点赞保持替换', async () => {
+      emitStorage(storageListeners, { videoCollect: false });
+      assert.strictEqual(collEl.textContent, '9106');
+      assert.strictEqual(collEl.getAttribute('data-dy-stat-replaced'), null);
+      assert.strictEqual(diggEl.textContent, '28,324');
+      emitStorage(storageListeners, { videoCollect: true });
+      assert.strictEqual(collEl.textContent, '9,106');
+    });
+
+    await test('React 重渲染覆盖文案后，MutationObserver 立即写回', async () => {
+      diggEl.textContent = '2.9万';
+      await sleep(20);
+      assert.strictEqual(diggEl.textContent, '28,324');
+    });
+
+    await test('弹窗状态接口返回已生效的 dataTargets', async () => {
+      let resp = null;
+      runtimeListeners[0]({ type: 'DY_LIVE_ONLINE_STATUS' }, {}, (r) => {
+        resp = r;
+      });
+      assert.ok(resp && resp.ok);
+      const types = Array.from(resp.dataTargets || [], (t) => t.type).sort();
+      assert.deepStrictEqual(types, ['videoCollect', 'videoLike']);
+      const like = resp.dataTargets.find((t) => t.type === 'videoLike');
+      assert.strictEqual(like.text, '28,324');
+      assert.strictEqual(like.orig, '2.9万'); // 上一个用例模拟了页面重渲染后的原文
+    });
+
+    win.close();
+  }
+
+  console.log('\n[8] 弹窗多视频：只替换当前激活视频（feed-active-video）');
+  {
+    const MODAL_HTML = `<!doctype html><html><body>
+    <div data-e2e="modal-video-container">
+      <div data-e2e="slideList" data-active="true">
+        <div class="_huFFrGs dySwiperSlide" data-e2e="feed-item">
+          <div class="NhEiLku8 video_1111111111111111111 slide" data-e2e="feed-active-video" data-e2e-vid="1111111111111111111">
+            <div data-e2e="video-player-digg"><div class="nugcmtg3"><span><svg></svg></span></div><div class="Lr3l3ZEc">1.2万</div></div>
+            <div data-e2e="video-player-collect"><div class="gBYrMC0K"><span><svg></svg></span></div><div class="urITFwDq">1333</div></div>
+          </div>
+        </div>
+        <div class="_huFFrGs dySwiperSlide" data-e2e="feed-item">
+          <div class="NhEiLku8 video_2222222222222222222 slide">
+            <div data-e2e="video-player-digg"><div class="nugcmtg3"><span><svg></svg></span></div><div class="Lr3l3ZEc">5.6万</div></div>
+            <div data-e2e="video-player-collect"><div class="gBYrMC0K"><span><svg></svg></span></div><div class="urITFwDq">444</div></div>
+          </div>
+        </div>
+      </div>
+    </div></body></html>`;
+    const url =
+      'https://www.douyin.com/user/MS4wLjABAAAAyEUZRiSXLoeLItvzXLoPjLu32p6M-WBLuThj_DNNJfA?from_tab_name=main&modal_id=1111111111111111111';
+    const { win } = makeDom(MODAL_HTML, { url });
+    const active = win.document.querySelector('[data-e2e="feed-active-video"]');
+    const slides = win.document.querySelectorAll('[data-e2e="feed-item"]');
+    const s1Digg = slides[0].querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
+    const s1Coll = slides[0].querySelector('[data-e2e="video-player-collect"] .urITFwDq');
+    const s2Digg = slides[1].querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
+    const s2Coll = slides[1].querySelector('[data-e2e="video-player-collect"] .urITFwDq');
+
+    xhrRespond(win, 'https://www.douyin.com/aweme/v1/web/aweme/post/?sec_user_id=MS4wLjABAAAAyEUZRiSXLoeLItvzXLoPjLu32p6M-WBLuThj_DNNJfA&max_cursor=0', {
+      status_code: 0,
+      aweme_list: [
+        { aweme_id: '1111111111111111111', statistics: { digg_count: 12345, collect_count: 1333 } },
+        { aweme_id: '2222222222222222222', statistics: { digg_count: 56789, collect_count: 444 } },
+      ],
+    });
+    await sleep(30);
+
+    await test('激活视频的点赞/收藏被替换；预加载的相邻视频保持不变', async () => {
+      assert.strictEqual(s1Digg.textContent, '12,345');
+      assert.strictEqual(s1Coll.textContent, '1,333');
+      assert.strictEqual(s2Digg.textContent, '5.6万');
+      assert.strictEqual(s2Coll.textContent, '444');
+      assert.strictEqual(s2Digg.getAttribute('data-dy-stat-replaced'), null);
+    });
+
+    await test('滑动切换到下一个视频 → 新激活视频被替换，旧视频还原', async () => {
+      active.removeAttribute('data-e2e');
+      active.removeAttribute('data-e2e-vid');
+      const next = slides[1].querySelector('.slide');
+      next.setAttribute('data-e2e', 'feed-active-video');
+      next.setAttribute('data-e2e-vid', '2222222222222222222');
+      await sleep(850); // 等待一次定时扫描
+      assert.strictEqual(s2Digg.textContent, '56,789');
+      assert.strictEqual(s2Coll.textContent, '444');
+      assert.strictEqual(s1Digg.textContent, '1.2万');
+      assert.strictEqual(s1Coll.textContent, '1333');
+    });
+
+    win.close();
+  }
+
+  console.log('\n[9] 用户主页：完整获赞量 / 粉丝数替换原显示');
+  {
+    const SEC = 'MS4wLjABAAAAyEUZRiSXLoeLItvzXLoPjLu32p6M-WBLuThj_DNNJfA';
+    const PROFILE_HTML = `<!doctype html><html><body>
+    <div data-e2e="user-detail">
+      <div data-e2e="user-info">
+        <div class="A_gLREDy" data-e2e="user-info-like"><div class="p72EEHtu">获赞</div><div class="xKUM7x_h">2248.9万</div></div>
+        <div class="A_gLREDy tfxaETAB" data-e2e="user-info-fans"><div class="p72EEHtu">粉丝</div><div class="xKUM7x_h">130.0万</div></div>
+        <div class="A_gLREDy" data-e2e="user-info-follow"><div class="p72EEHtu">关注</div><div class="xKUM7x_h">1514</div></div>
+      </div>
+    </div></body></html>`;
+    const { win, storageListeners } = makeDom(PROFILE_HTML, { url: 'https://www.douyin.com/user/' + SEC });
+    const likeEl = win.document.querySelector('[data-e2e="user-info-like"] .xKUM7x_h');
+    const fansEl = win.document.querySelector('[data-e2e="user-info-fans"] .xKUM7x_h');
+    const followEl = win.document.querySelector('[data-e2e="user-info-follow"] .xKUM7x_h');
+
+    xhrRespond(win, `https://www.douyin.com/aweme/v1/web/user/profile/other/?sec_user_id=${SEC}`, {
+      status_code: 0,
+      user: {
+        sec_uid: SEC,
+        nickname: '与墨映像',
+        follower_count: 1276902,
+        total_favorited: 22489042,
+        following_count: 1514,
+        aweme_count: 53,
+      },
+    });
+    await sleep(30);
+
+    await test('profile/other 接口 → 获赞 2248.9万 → 22,489,042；粉丝 130.0万 → 1,276,902', async () => {
+      assert.strictEqual(likeEl.textContent, '22,489,042');
+      assert.strictEqual(fansEl.textContent, '1,276,902');
+      assert.strictEqual(likeEl.getAttribute('data-dy-stat-replaced'), '1');
+      assert.strictEqual(fansEl.getAttribute('data-dy-stat-replaced'), '1');
+      assert.match(likeEl.getAttribute('title'), /实际获赞量：22,489,042/);
+      assert.match(fansEl.getAttribute('title'), /实际粉丝数：1,276,902/);
+      assert.strictEqual(followEl.textContent, '1514', '关注数不在本次替换范围，不能误改');
+    });
+
+    await test('profileLikes=false → 只还原本地获赞，粉丝保持替换', async () => {
+      emitStorage(storageListeners, { profileLikes: false });
+      assert.strictEqual(likeEl.textContent, '2248.9万');
+      assert.strictEqual(likeEl.getAttribute('data-dy-stat-replaced'), null);
+      assert.strictEqual(fansEl.textContent, '1,276,902');
+      emitStorage(storageListeners, { profileLikes: true });
+      assert.strictEqual(likeEl.textContent, '22,489,042');
+    });
+
+    await test('profileFans=false → 只还原本地粉丝，获赞保持替换', async () => {
+      emitStorage(storageListeners, { profileFans: false });
+      assert.strictEqual(fansEl.textContent, '130.0万');
+      assert.strictEqual(fansEl.getAttribute('data-dy-stat-replaced'), null);
+      assert.strictEqual(likeEl.textContent, '22,489,042');
+      emitStorage(storageListeners, { profileFans: true });
+      assert.strictEqual(fansEl.textContent, '1,276,902');
+    });
+
+    await test('SPA 进入另一个用户主页（无该用户数据）→ 不用上一个用户的数据，还原原显示', async () => {
+      win.history.pushState({}, '', '/user/MS4wLjABAAAAOtherUserXXXXXXXXXXXX');
+      await sleep(850);
+      assert.strictEqual(likeEl.textContent, '2248.9万');
+      assert.strictEqual(fansEl.textContent, '130.0万');
+    });
+
+    await test('切回原用户主页 → 重新生效', async () => {
+      win.history.pushState({}, '', '/user/' + SEC);
+      await sleep(850);
+      assert.strictEqual(likeEl.textContent, '22,489,042');
+      assert.strictEqual(fansEl.textContent, '1,276,902');
+    });
+
+    win.close();
+  }
+
+  console.log('\n[10] fetch 旁听（部分接口走 fetch 时也能拿到数据）');
+  {
+    const VID = '7706598533595499819';
+    const { win } = makeDom(VIDEO_HTML, { url: 'https://www.douyin.com/video/' + VID });
+    const diggEl = win.document.querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
+    const collEl = win.document.querySelector('[data-e2e="video-player-collect"] .urITFwDq');
+    const url = `https://www.douyin.com/aweme/v1/web/aweme/related/?aweme_id=${VID}`;
+    win.__fetchRoutes[url] = JSON.stringify({
+      aweme_list: [{ aweme_id: VID, statistics: { digg_count: 28324, collect_count: 9106 } }],
+    });
+    await win.fetch(url);
+    await sleep(60);
+    await test('fetch 返回的 aweme_list 同样能触发替换', async () => {
+      assert.strictEqual(diggEl.textContent, '28,324');
+      assert.strictEqual(collEl.textContent, '9,106');
+    });
+    win.close();
+  }
+
+  console.log('\n[11] 弹窗页：新功能独立开关与状态显示');
+  {
+    const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+    const html = fs.readFileSync(path.join(EXT, 'popup/popup.html'), 'utf8')
+      .replace('<script src="popup.js"></script>', '');
+    const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'chrome-extension://test/popup/popup.html' });
+    const win = dom.window;
+    const setCalls = [];
+    win.chrome = {
+      runtime: { getManifest: () => ({ version: manifest.version }) },
+      storage: { sync: { get: (d, cb) => cb(d), set: (p) => setCalls.push(p) } },
+      tabs: {
+        query: async () => [{ id: 1 }],
+        sendMessage: async () => ({
+          ok: true,
+          targets: [],
+          stats: null,
+          dataTargets: [
+            { type: 'videoLike', text: '28,324', orig: '2.8万' },
+            { type: 'videoCollect', text: '9,106', orig: '9106' },
+          ],
+        }),
+      },
+    };
+    win.eval(fs.readFileSync(path.join(EXT, 'popup/popup.js'), 'utf8'));
+    await sleep(60);
+
+    await test('四个新功能开关默认开启', async () => {
+      for (const id of ['videoLike', 'videoCollect', 'profileLikes', 'profileFans']) {
+        const el = win.document.getElementById(id);
+        assert.ok(el, '缺少开关 #' + id);
+        assert.strictEqual(el.checked, true, id + ' 应默认开启');
+      }
+    });
+
+    await test('切换 videoLike 开关只写入对应键（独立开关）', async () => {
+      const el = win.document.getElementById('videoLike');
+      el.checked = false;
+      el.dispatchEvent(new win.Event('change', { bubbles: true }));
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(setCalls[setCalls.length - 1])), { videoLike: false });
+      assert.strictEqual(win.document.getElementById('videoCollect').checked, true);
+      assert.strictEqual(win.document.getElementById('profileLikes').checked, true);
+    });
+
+    await test('状态栏显示当前页面已生效的视频数据', async () => {
+      const t = win.document.getElementById('statusText').textContent;
+      assert.match(t, /点赞 28,324/);
+      assert.match(t, /收藏 9,106/);
     });
     win.close();
   }
