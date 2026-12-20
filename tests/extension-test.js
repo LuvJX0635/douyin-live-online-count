@@ -633,6 +633,17 @@ const ROOM_HTML = `<!doctype html><html><body>
     const { win } = makeDom(MODAL_HTML, { url });
     const active = win.document.querySelector('[data-e2e="feed-active-video"]');
     const slides = win.document.querySelectorAll('[data-e2e="feed-item"]');
+    // 模拟真实布局：只有当前激活的 slide 在视口内，其它 slide 都在视口外
+    win.__activeIdx = 0;
+    win.Element.prototype.getBoundingClientRect = function () {
+      const item = this.closest ? this.closest('[data-e2e="feed-item"]') : null;
+      if (!item) return { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 };
+      const all = win.document.querySelectorAll('[data-e2e="feed-item"]');
+      const idx = Array.prototype.indexOf.call(all, item);
+      if (win.__activeIdx === 'new' && idx === all.length - 1) return { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 };
+      if (idx === win.__activeIdx) return { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 };
+      return { left: 10, top: 2000, right: 110, bottom: 2030, width: 100, height: 30 };
+    };
     const s1Digg = slides[0].querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
     const s1Coll = slides[0].querySelector('[data-e2e="video-player-collect"] .urITFwDq');
     const s2Digg = slides[1].querySelector('[data-e2e="video-player-digg"] .Lr3l3ZEc');
@@ -661,11 +672,43 @@ const ROOM_HTML = `<!doctype html><html><body>
       const next = slides[1].querySelector('.slide');
       next.setAttribute('data-e2e', 'feed-active-video');
       next.setAttribute('data-e2e-vid', '2222222222222222222');
+      win.__activeIdx = 1;
       await sleep(850); // 等待一次定时扫描
       assert.strictEqual(s2Digg.textContent, '56,789');
       assert.strictEqual(s2Coll.textContent, '444');
       assert.strictEqual(s1Digg.textContent, '1.2万');
       assert.strictEqual(s1Coll.textContent, '1333');
+    });
+
+    await test('激活标记缺失/滞后时按“视口内可见”兜底：当前可见视频仍被替换，视口外的还原', async () => {
+      // 去掉 data-e2e 标记，只靠 id 类名 + 视口可见性
+      const next = slides[1].querySelector('.slide');
+      next.removeAttribute('data-e2e');
+      next.removeAttribute('data-e2e-vid');
+      await sleep(450); // MutationObserver（220ms 防抖）应已触发扫描
+      assert.strictEqual(s2Digg.textContent, '56,789');
+      assert.strictEqual(s2Coll.textContent, '444');
+      assert.strictEqual(s1Digg.textContent, '1.2万');
+      assert.strictEqual(s1Coll.textContent, '1333');
+    });
+
+    await test('DOM 新插入的视频节点（数据早已缓存）会自动被替换', async () => {
+      const holder = win.document.createElement('div');
+      holder.setAttribute('data-e2e', 'feed-item');
+      holder.innerHTML =
+        '<div class="NhEiLku8 video_3333333333333333333 slide">' +
+        '<div data-e2e="video-player-digg"><div class="nugcmtg3"><span><svg></svg></span></div><div class="Lr3l3ZEc">7.8万</div></div>' +
+        '<div data-e2e="video-player-collect"><div class="gBYrMC0K"><span><svg></svg></span></div><div class="urITFwDq">555</div></div>' +
+        '</div>';
+      // 先把数据灌进去（模拟 feed 预加载时已拿到该视频数据）
+      xhrRespond(win, 'https://www.douyin.com/aweme/v1/web/aweme/related/?aweme_id=3333333333333333333', {
+        aweme_list: [{ aweme_id: '3333333333333333333', statistics: { digg_count: 78901, collect_count: 555 } }],
+      });
+      win.document.querySelector('[data-e2e="slideList"]').appendChild(holder);
+      win.__activeIdx = 'new'; // 新节点在视口内
+      await sleep(450);
+      assert.strictEqual(holder.querySelector('.Lr3l3ZEc').textContent, '78,901');
+      assert.strictEqual(holder.querySelector('.urITFwDq').textContent, '555');
     });
 
     win.close();

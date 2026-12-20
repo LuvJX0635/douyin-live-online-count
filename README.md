@@ -28,12 +28,14 @@
 - **只替换当前正在看的视频**：弹窗里预加载的相邻视频不会被改动；滑动切换后自动跟随激活视频（`data-e2e="feed-active-video"` → `data-e2e-vid`）
 - **按 `aweme_id` 精确对应**：从页面自身接口响应（`aweme/detail`、`aweme/post`、`aweme/related`、`module/feed` 等）中读取 `statistics.digg_count` / `statistics.collect_count`，拿不到就不改
 - **两个独立开关**：点赞数、收藏数可分别开启 / 关闭
+- **自动跟随**：除 700ms 定时巡检外，还会在 DOM 变化（MutationObserver）、滚动 / 滚轮 / 点击 / 键盘切换视频、标签页切回时立即重新扫描，无需手动操作
 
 ### 用户主页：完整获赞量 / 粉丝数（v1.0.2 新增）
 
 - **原位替换**：他人主页（`/user/<sec_uid>`）顶部信息栏的「获赞」「粉丝」两处缩写数字（如 `2248.9万`、`130.0万`）替换成接口返回的完整整数：`22,489,042`、`1,276,902`
 - **按 `sec_uid` 精确对应**：读取 `user/profile/other` 等接口里的 `total_favorited` / `follower_count`；SPA 切换到另一位用户主页时，不会把上一个用户的数字写过去
 - **两个独立开关**：获赞量、粉丝数可分别开启 / 关闭
+- **自动跟随**：SPA 切换用户主页（URL 变化）后立即按新的 `sec_uid` 重新匹配
 
 ## 安装（Edge，约 30 秒）
 
@@ -122,7 +124,7 @@
 
 ## 开发与测试
 
-测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 38 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
+测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 40 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
 
 ```bash
 npm install
@@ -133,7 +135,7 @@ npm test
 
 ## 更新日志
 
-- **v1.0.2**（本地测试版，未发布）：新增「视频 · 实际点赞数 / 实际收藏数」原位替换（视频详情页 / 视频弹窗 / 视频流）；新增「主页 · 完整获赞量 / 完整粉丝数」原位替换；四个功能均为独立开关；弹窗新增对应开关与状态提示；新增 18 项测试（共 38 项）。
+- **v1.0.2**（本地测试版，未发布）：新增「视频 · 实际点赞数 / 实际收藏数」原位替换（视频详情页 / 视频弹窗 / 视频流）；新增「主页 · 完整获赞量 / 完整粉丝数」原位替换；四个功能均为独立开关；弹窗新增对应开关与状态提示；新增 20 项测试（共 40 项）。
 - **v1.0.1**：弹窗页底部新增作者信息「酷安：TheStar635」与版本号显示；`manifest.json` / `package.json` 补充作者字段；新增 2 项弹窗页测试。
 - **v1.0.0**：首个版本。
 

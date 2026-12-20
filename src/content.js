@@ -445,9 +445,10 @@
     }
     if (roots.length) {
       const root = el.closest ? el.closest(ACTIVE_VIDEO_SEL) : null;
-      return root ? { root } : null;
+      if (root) return { root };
     }
-    // 没有 feed-active-video（如视频详情页 /video/<id>）：只认视口内的按钮
+    // 没有 feed-active-video（如视频详情页 /video/<id>），或该节点不在被标记的激活容器内
+    //（如 feed 里标记滞后 / 结构不同）：只要按钮在视口内，就视为当前正在看的视频
     if (!visibleInViewport(el)) return null;
     return { root: null };
   }
@@ -701,6 +702,54 @@
     discoverData();
   }
 
+  // 除了 700ms 定时巡检，再加一组“事件驱动”的触发：DOM 变化 / 滚动 / 切换视频时立刻重新扫描，
+  // 避免刷视频、切弹窗、SPA 切换后要等定时器或手动操作才生效
+  let dataScanTimer = null;
+  function scheduleDataScan(delay) {
+    if (dataScanTimer != null) return;
+    try {
+      dataScanTimer = setTimeout(() => {
+        dataScanTimer = null;
+        try {
+          applyDataAll();
+        } catch (_) {
+          /* ignore */
+        }
+      }, delay == null ? 220 : delay);
+    } catch (_) {
+      dataScanTimer = null;
+    }
+  }
+
+  function initDataObservers() {
+    try {
+      const mo = new MutationObserver(() => scheduleDataScan(220));
+      mo.observe(document.documentElement || document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-e2e', 'data-e2e-vid'],
+      });
+    } catch (_) {
+      /* ignore */
+    }
+    try {
+      const onAct = () => scheduleDataScan(160);
+      window.addEventListener('scroll', onAct, true);
+      window.addEventListener('wheel', onAct, { passive: true, capture: true });
+      window.addEventListener('touchmove', onAct, { passive: true, capture: true });
+      window.addEventListener('touchend', onAct, { passive: true, capture: true });
+      window.addEventListener('keydown', onAct, true);
+      window.addEventListener('click', onAct, true);
+      window.addEventListener('focus', onAct, true);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) scheduleDataScan(120);
+      });
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // 网页接口数据类型（视频统计 / 用户主页数据）
   // ---------------------------------------------------------------------------
@@ -851,13 +900,24 @@
 
   function onTick() {
     state.tick++;
+    let hrefChanged = false;
     try {
       if (location.href !== state.lastHref) {
         state.lastHref = location.href;
+        hrefChanged = true;
         resetRoomState();
-        applyDataAll();
       }
+    } catch (_) {
+      /* ignore */
+    }
+    // 直播与视频/主页两部分各自独立 try：任何一部分出错都不影响另一部分
+    try {
       discover(false);
+    } catch (_) {
+      /* ignore */
+    }
+    try {
+      if (hrefChanged) applyDataAll();
       discoverData();
     } catch (_) {
       /* ignore */
@@ -867,15 +927,22 @@
   loadSettings();
   discover(true);
   discoverData();
+  initDataObservers();
   setInterval(onTick, TICK_MS);
   window.addEventListener('popstate', () => {
+    state.lastHref = location.href;
     try {
-      if (location.href !== state.lastHref) {
-        state.lastHref = location.href;
-        resetRoomState();
-        discover(true);
-        applyDataAll();
-      }
+      resetRoomState();
+    } catch (_) {
+      /* ignore */
+    }
+    try {
+      discover(true);
+    } catch (_) {
+      /* ignore */
+    }
+    try {
+      applyDataAll();
     } catch (_) {
       /* ignore */
     }
