@@ -1,5 +1,5 @@
 /**
- * 抖音直播实时在线人数 —— 内容脚本（运行在 ISOLATED world，document_start）
+ * 抖音小助手（原名：抖音直播实时在线人数）—— 内容脚本（运行在 ISOLATED world，document_start）
  *
  * 职责：
  *   1. 接收 inject.js 解析出来的直播间统计消息（display_value = 精确在线人数）；

@@ -1,5 +1,5 @@
 /**
- * 抖音直播实时在线人数 —— 页面注入脚本（运行在 MAIN world，document_start）
+ * 抖音小助手（原名：抖音直播实时在线人数）—— 页面注入脚本（运行在 MAIN world，document_start）
  *
  * 作用：被动监听抖音直播间 IM 的 WebSocket 推送帧，解析出
  *       WebcastRoomStatsMessage（直播间统计消息），把其中的

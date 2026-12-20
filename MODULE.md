@@ -1,4 +1,4 @@
-# 抖音直播实时在线人数 · 模块介绍与使用方法
+# 抖音小助手 · 模块介绍与使用方法
 
 > 一份面向使用者的完整说明书：这个模块是做什么的、怎么装、怎么用、遇到问题怎么排查。
 
@@ -6,8 +6,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 模块名称 | 抖音直播实时在线人数（Douyin Live Online Count） |
-| 当前版本 | v1.0.2 |
+| 模块名称 | 抖音小助手（原名：抖音直播实时在线人数） |
+| 当前版本 | v1.0.3 |
 | 作者 | 酷安：**TheStar635**（GitHub：[@LuvJX0635](https://github.com/LuvJX0635)） |
 | 模块类型 | 浏览器扩展（Manifest V3） |
 | 适用浏览器 | Microsoft Edge 111+、Google Chrome 111+ 及同内核浏览器 |
@@ -15,7 +15,7 @@
 | 开源协议 | MIT |
 | 所需权限 | `storage`（保存弹窗设置）、`activeTab`（读取当前标签页状态） |
 | 项目仓库 | <https://github.com/LuvJX0635/douyin-live-online-count> |
-| 安装包下载 | [Releases](https://github.com/LuvJX0635/douyin-live-online-count/releases) 页面下载 `douyin-live-online-count-v1.0.2.zip` |
+| 安装包下载 | [Releases](https://github.com/LuvJX0635/douyin-live-online-count/releases) 页面下载 `douyin-live-online-count-v1.0.3.zip` |
 
 ## 二、模块介绍
 
@@ -59,7 +59,7 @@
 
 ### Edge 浏览器（推荐）
 
-1. 打开本仓库的 [Releases](https://github.com/LuvJX0635/douyin-live-online-count/releases) 页面，下载最新版安装包 `douyin-live-online-count-v1.0.2.zip`
+1. 打开本仓库的 [Releases](https://github.com/LuvJX0635/douyin-live-online-count/releases) 页面，下载最新版安装包 `douyin-live-online-count-v1.0.3.zip`
 2. 右键压缩包 → 全部解压，得到 `douyin-live-online-count` 文件夹（点进去能直接看到 `manifest.json`）
 3. 打开 Edge，地址栏输入 `edge://extensions/` 回车
 4. 打开页面上的 **「开发人员模式」** 开关
@@ -140,7 +140,7 @@
   | 当前页面没有检测到直播间在线观众、视频点赞/收藏或主页数据：请进入抖音直播间、视频页或用户主页后再试。 | 不在支持替换的页面，或页面还没加载完 |
   | 当前标签页不是抖音页面，或页面尚未加载完成。 | 当前标签页无法连接内容脚本，刷新页面试试 |
 
-- **作者信息与版本号**：左下角「作者 · 酷安：TheStar635」，右下角为当前版本号（如 `v1.0.2`，自动读取 manifest）
+- **作者信息与版本号**：左下角「作者 · 酷安：TheStar635」，右下角为当前版本号（如 `v1.0.3`，自动读取 manifest）
 
 ### 5. 显示格式对照（仅直播间在线人数）
 
@@ -187,6 +187,7 @@
 
 ## 六、更新日志
 
+- **v1.0.3**：模块更名为「抖音小助手」（原名「抖音直播实时在线人数」），扩展名称、弹窗标题、文档同步更新；功能与 v1.0.2 相同，无代码逻辑变化。
 - **v1.0.2**：新增视频页实际点赞数 / 收藏数原位替换（视频详情页、视频弹窗、视频流，只改当前激活视频，滑动自动跟随）；新增用户主页完整获赞量 / 粉丝数原位替换（按 `sec_uid` 匹配，跨用户不串数据）；五项功能各自独立开关；弹窗新增开关与视频 / 主页状态提示；自动刷新增强（DOM 变化、滚动 / 切换视频、SPA 导航时立即重扫，激活标记缺失时按视口可见性兜底）；新增 20 项测试（共 40 项）。
 - **v1.0.1**：弹窗页底部新增作者信息「酷安：TheStar635」与版本号显示；`manifest.json` / `package.json` 补充作者字段并升级版本；新增弹窗页测试（共 20 项）。
 - **v1.0.0**：首个版本。原位显示实时精确在线人数、三种显示格式、版本与一致性校验、`is_hidden` 还原、SPA 切房间重置。

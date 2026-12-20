@@ -1,9 +1,9 @@
-# 抖音直播实时在线人数 · Douyin Live Online Count
+# 抖音小助手 · Douyin Assistant
 
-> 一个 Edge / Chromium 浏览器扩展：在抖音网页版中，把页面上的缩写数字原位替换成**真实数值**——
+> **抖音小助手**（原名「抖音直播实时在线人数」）是一个 Edge / Chromium 浏览器扩展：在抖音网页版中，把页面上的缩写数字原位替换成**真实数值**——
 > 直播间「在线观众」的实时精确在线人数（`1.2万` → `12,345`）、视频的实际点赞数 / 收藏数（`2.8万` → `28,324`、`9106` → `9,106`）、用户主页的完整获赞量 / 粉丝数（`2248.9万` → `22,489,042`、`130.0万` → `1,276,902`）。各项功能均可独立开关。
 
-[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.2-fe2c55)
+[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.3-fe2c55)
 
 > 作者：**酷安：TheStar635** · GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
 
@@ -135,6 +135,7 @@ npm test
 
 ## 更新日志
 
+- **v1.0.3**：模块更名为「抖音小助手」（原名「抖音直播实时在线人数」），弹窗标题、扩展名称同步更新；功能与 v1.0.2 相同，无代码逻辑变化。
 - **v1.0.2**：新增「视频 · 实际点赞数 / 实际收藏数」原位替换（视频详情页 / 视频弹窗 / 视频流，只改当前激活视频，滑动自动跟随）；新增「主页 · 完整获赞量 / 完整粉丝数」原位替换（按 `sec_uid` 匹配，跨用户不串数据）；四项新功能均为独立开关；弹窗新增对应开关与视频 / 主页状态提示；自动刷新增强（DOM 变化、滚动 / 切换视频、SPA 导航时立即重扫，激活标记缺失时按视口可见性兜底）；新增 20 项测试（共 40 项）。
 - **v1.0.1**：弹窗页底部新增作者信息「酷安：TheStar635」与版本号显示；`manifest.json` / `package.json` 补充作者字段；新增 2 项弹窗页测试。
 - **v1.0.0**：首个版本。
