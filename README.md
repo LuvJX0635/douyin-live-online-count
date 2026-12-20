@@ -6,6 +6,9 @@
 
 > 作者：**酷安：TheStar635** · GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
 
+> **新手先看 👉 [模块介绍与使用方法（MODULE.md）](./MODULE.md)**：包含模块信息、功能对照、安装 / 更新 / 卸载步骤、弹窗说明、状态提示含义与常见问题。<br>
+> 本 README 侧重技术实现（工作原理、协议字段、目录结构、开发测试）。
+
 ## 特性
 
 - **原位替换**：只用精确数字替换直播间右侧聊天面板顶部「在线观众 · 1.2万」里的数字节点（`data-e2e="live-room-audience"`），位置、字号、样式保持不变
@@ -71,6 +74,8 @@
 ```
 .
 ├── manifest.json              # Manifest V3 配置
+├── MODULE.md                  # 模块介绍与使用方法（面向使用者）
+├── README.md                  # 项目说明（面向开发者）
 ├── icons/                     # 16 / 32 / 48 / 128 图标
 ├── popup/
 │   ├── popup.html
