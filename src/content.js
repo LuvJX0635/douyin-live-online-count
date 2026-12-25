@@ -50,6 +50,8 @@
     stats: null, // { displayValue, displayMiddle, displayShort, displayLong, displayVersion, incremental, isHidden, ts }
     awemeStats: new Map(), // aweme_id -> { digg, collect, comment, share }
     userStats: new Map(), // sec_uid -> { follower, totalFavorited, following, awemeCount, nickname }
+    media: new Map(), // aweme_id -> { desc, author, duration, video:[候选画质], audio:[音频地址] }
+    lastCardId: null, // 最近点击/悬停过的搜索结果卡片对应的 aweme_id
     lastUserId: null,
     lastHref: location.href,
     tick: 0,
@@ -554,6 +556,291 @@
     return awemeIdFromNearby(el, 10);
   }
 
+  // ---------------------------------------------------------------------------
+  // 视频/音频下载：解析当前浏览的视频，挑最高画质与音频地址
+  // ---------------------------------------------------------------------------
+
+  function mediaUrlLooksMp3(url, mime) {
+    if (mime && /mpeg|mp3/i.test(mime)) return true;
+    try {
+      const p = new URL(url, location.href).pathname.toLowerCase();
+      if (/\.mp3$/.test(p)) return true;
+    } catch (_) {
+      /* ignore */
+    }
+    return false;
+  }
+
+  function mediaUrlLooksNonMp3(url) {
+    try {
+      const p = new URL(url, location.href).pathname.toLowerCase();
+      return /\.(m4a|mp4|aac|ogg|opus|wav|flac|webm)$/.test(p);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function videoCandidateScore(c) {
+    const w = c.width || 0;
+    const h = c.height || 0;
+    const minDim = w && h ? Math.min(w, h) : 0;
+    const res = minDim || c.ratio || 0;
+    return { res, bitrate: c.bitrate || 0, size: c.dataSize || 0 };
+  }
+
+  function sortVideoCandidates(list) {
+    return (list || []).slice().sort((a, b) => {
+      const sa = videoCandidateScore(a);
+      const sb = videoCandidateScore(b);
+      if (sb.res !== sa.res) return sb.res - sa.res;
+      if (sb.bitrate !== sa.bitrate) return sb.bitrate - sa.bitrate;
+      return sb.size - sa.size;
+    });
+  }
+
+  function qualityLabel(c) {
+    if (!c) return '';
+    const sc = videoCandidateScore(c);
+    const parts = [];
+    if (sc.res) parts.push(sc.res + 'P');
+    else if (c.gear) parts.push(c.gear);
+    else parts.push('默认画质');
+    if (c.codec) parts.push(c.codec);
+    if (c.bitrate) parts.push((c.bitrate / 1000000).toFixed(1) + ' Mbps');
+    return parts.join(' · ');
+  }
+
+  function sortAudioCandidates(list) {
+    return (list || []).slice().sort((a, b) => {
+      const am = (a.urls || []).some((u) => mediaUrlLooksMp3(u, a.mime)) ? 1 : 0;
+      const bm = (b.urls || []).some((u) => mediaUrlLooksMp3(u, b.mime)) ? 1 : 0;
+      return bm - am;
+    });
+  }
+
+  function bestVideoOf(media) {
+    if (!media || !Array.isArray(media.video) || !media.video.length) return null;
+    return sortVideoCandidates(media.video)[0] || null;
+  }
+
+  function bestAudioOf(media) {
+    if (!media || !Array.isArray(media.audio) || !media.audio.length) return null;
+    return sortAudioCandidates(media.audio)[0] || null;
+  }
+
+  // 当前正在看的视频：优先播放器（激活视频 / 可见的点赞收藏按钮 / 弹窗 video-info / URL），
+  // 其次当前点击或悬停过的搜索结果卡片，最后是视口内第一张可见卡片。
+  function resolveCurrentAwemeId() {
+    const seen = Object.create(null);
+    const tryAdd = (id) => {
+      if (id && /^\d{6,}$/.test(id) && !seen[id]) {
+        seen[id] = 1;
+        return id;
+      }
+      return null;
+    };
+    try {
+      const roots = Array.from(document.querySelectorAll(ACTIVE_VIDEO_SEL));
+      for (const root of roots) {
+        const anchor = root.querySelector ? (root.querySelector(VIDEO_DIGG_SEL) || root.querySelector(VIDEO_COLLECT_SEL) || root) : root;
+        if (!visibleInViewport(anchor)) continue;
+        const id = tryAdd(resolveAwemeId(root, root));
+        if (id) return id;
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    const playerSels = [VIDEO_DIGG_SEL, VIDEO_COLLECT_SEL];
+    for (const sel of playerSels) {
+      try {
+        const els = Array.from(document.querySelectorAll(sel));
+        for (const el of els) {
+          if (!visibleInViewport(el)) continue;
+          const id = tryAdd(resolveAwemeId(el, el.closest ? el.closest(ACTIVE_VIDEO_SEL) : null));
+          if (id) return id;
+        }
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    // 视频详情页 / 弹窗 URL
+    try {
+      const m = location.pathname.match(/\/video\/(\d{6,})/);
+      if (m && tryAdd(m[1])) return m[1];
+      const sp = new URLSearchParams(location.search);
+      for (const k of ['modal_id', 'aweme_id', 'vid']) {
+        const mid = sp.get(k);
+        if (mid && tryAdd(mid)) return mid;
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    // 搜索/精选结果卡片：最近点击或悬停过的卡片
+    if (state.lastCardId && tryAdd(state.lastCardId)) {
+      const stillThere = document.querySelector
+        ? document.querySelector('a[href*="/video/' + state.lastCardId + '"]')
+        : null;
+      if (stillThere || state.media.has(state.lastCardId) || state.awemeStats.has(state.lastCardId)) return state.lastCardId;
+    }
+    // 视口内第一张可见的搜索结果卡片
+    try {
+      const boxes = Array.from(document.querySelectorAll(CARD_LIKE_SEL));
+      for (const box of boxes) {
+        if (!visibleInViewport(box)) continue;
+        const id = tryAdd(resolveCardAwemeId(box));
+        if (id) return id;
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    // 页面里正在播放的 <video> 所在容器也带 video_<id>
+    try {
+      const vids = Array.from(document.querySelectorAll('video'));
+      for (const v of vids) {
+        if (!visibleInViewport(v)) continue;
+        const id = tryAdd(awemeIdFromChain(v, 14));
+        if (id) return id;
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function sanitizeFilenamePart(str, fallback) {
+    let s = String(str == null ? '' : str)
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/[\\/:*?"<>|]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (s.length > 42) s = s.slice(0, 42).trim();
+    return s || fallback || 'douyin';
+  }
+
+  function buildMediaStatus() {
+    const id = resolveCurrentAwemeId();
+    const m = id ? state.media.get(id) : null;
+    const bestV = m ? bestVideoOf(m) : null;
+    const bestA = m ? bestAudioOf(m) : null;
+    const audioUrls = bestA ? (bestA.urls || []) : [];
+    const audioIsMp3 = audioUrls.some((u) => mediaUrlLooksMp3(u, bestA && bestA.mime));
+    return {
+      id: id || null,
+      title: m && m.desc ? m.desc : '',
+      author: m && m.author ? m.author : '',
+      hasMedia: !!m,
+      hasVideo: !!bestV,
+      hasAudio: !!bestA,
+      quality: bestV ? qualityLabel(bestV) : '',
+      audioNeedsConvert: !!(bestA && !audioIsMp3 && audioUrls.some((u) => mediaUrlLooksNonMp3(u))),
+      audioTitle: bestA && bestA.title ? bestA.title : '',
+    };
+  }
+
+  function buildDownloadPayload(kind) {
+    const id = resolveCurrentAwemeId();
+    if (!id) {
+      return { ok: false, error: '未检测到当前正在浏览的视频，请先打开/播放一个视频后再试。' };
+    }
+    const m = state.media.get(id);
+    if (!m) {
+      return { ok: false, error: '还没有解析到该视频的媒体信息，请先播放几秒或刷新页面后再试。' };
+    }
+    const safeTitle = sanitizeFilenamePart(m.desc || m.author || '', '抖音视频_' + id);
+    if (kind === 'video') {
+      const sorted = sortVideoCandidates(m.video);
+      if (!sorted.length) {
+        return { ok: false, error: '当前内容没有可下载的视频流（可能是图文作品）。' };
+      }
+      const best = sorted[0];
+      const urls = [];
+      const seen = Object.create(null);
+      for (const c of sorted) {
+        for (const u of c.urls || []) {
+          if (!u || seen[u]) continue;
+          seen[u] = 1;
+          urls.push(u);
+          if (urls.length >= 8) break;
+        }
+        if (urls.length >= 8) break;
+      }
+      if (!urls.length) return { ok: false, error: '视频地址为空，请刷新页面后再试。' };
+      return {
+        ok: true,
+        kind: 'video',
+        id,
+        mode: 'direct',
+        urls,
+        filename: '抖音小助手/' + safeTitle + '_' + id + '_' + (videoCandidateScore(best).res ? videoCandidateScore(best).res + 'P' : '最高画质') + '.mp4',
+        meta: { quality: qualityLabel(best), size: best.dataSize || 0 },
+      };
+    }
+    // audio
+    const sorted = sortAudioCandidates(m.audio);
+    if (!sorted.length) {
+      return { ok: false, error: '没有解析到该视频的音频地址（可能是纯音乐/无音频作品），请刷新页面或换个视频再试。' };
+    }
+    const urls = [];
+    let isMp3 = false;
+    let isNonMp3 = false;
+    const seen = Object.create(null);
+    for (const a of sorted) {
+      const candMp3 = (a.urls || []).some((u) => mediaUrlLooksMp3(u, a.mime));
+      for (const u of a.urls || []) {
+        if (!u || seen[u]) continue;
+        seen[u] = 1;
+        urls.push(u);
+        if (mediaUrlLooksMp3(u, a.mime)) isMp3 = true;
+        else if (mediaUrlLooksNonMp3(u)) isNonMp3 = true;
+      }
+    }
+    if (!urls.length) return { ok: false, error: '音频地址为空，请刷新页面后再试。' };
+    const baseName = '抖音小助手/' + safeTitle + '_' + id + '_音频';
+    if (!isMp3 && isNonMp3) {
+      return {
+        ok: true,
+        kind: 'audio',
+        id,
+        mode: 'convert',
+        urls,
+        sourceUrl: urls[0],
+        filename: baseName + '.mp3',
+        meta: { title: bestAudioOf(m) ? bestAudioOf(m).title : '' },
+      };
+    }
+    return {
+      ok: true,
+      kind: 'audio',
+      id,
+      mode: 'direct',
+      urls,
+      filename: baseName + '.mp3',
+      meta: { title: bestAudioOf(m) ? bestAudioOf(m).title : '' },
+    };
+  }
+
+  function onAwemeMedia(data) {
+    if (!data || typeof data !== 'object') return;
+    for (const id of Object.keys(data)) {
+      const item = data[id];
+      if (!/^\d{6,}$/.test(id) || !item || typeof item !== 'object') continue;
+      const prev = state.media.get(id) || {};
+      const next = Object.assign({}, prev);
+      const v = Array.isArray(item.video) ? item.video : [];
+      if (v.length && (!Array.isArray(prev.video) || v.length >= prev.video.length)) next.video = v;
+      const a = Array.isArray(item.audio) ? item.audio : [];
+      if (a.length && (!Array.isArray(prev.audio) || !prev.audio.length)) next.audio = a;
+      if (typeof item.desc === 'string' && item.desc && !next.desc) next.desc = item.desc;
+      if (typeof item.author === 'string' && item.author && !next.author) next.author = item.author;
+      if (isNonNegInt(item.duration) && item.duration && !next.duration) next.duration = item.duration;
+      state.media.set(id, next);
+    }
+    while (state.media.size > 1000) {
+      const first = state.media.keys().next().value;
+      state.media.delete(first);
+    }
+  }
+
   // 主页数据：优先按 URL 里的 sec_uid 精确匹配（避免把上一个用户的数据写到新用户主页上）
   function resolveProfileUser() {
     let uid = '';
@@ -839,6 +1126,23 @@
       window.addEventListener('keydown', onAct, true);
       window.addEventListener('click', onAct, true);
       window.addEventListener('focus', onAct, true);
+      // 记录最近点击/悬停的搜索结果卡片，供“下载当前浏览视频”定位
+      const rememberCard = (ev) => {
+        try {
+          let t = ev.target;
+          if (t && t.nodeType === 3) t = t.parentElement;
+          if (!t || !t.closest) return;
+          const box = t.closest(CARD_LIKE_SEL);
+          const anchor = box ? box.closest('a[href]') : (t.closest('a[href*="/video/"]') || t.closest('a[href*="/note/"]'));
+          if (!anchor) return;
+          const id = resolveCardAwemeId(anchor) || awemeIdFromHref(anchor.getAttribute('href') || '');
+          if (id) state.lastCardId = id;
+        } catch (_) {
+          /* ignore */
+        }
+      };
+      document.addEventListener('click', rememberCard, true);
+      document.addEventListener('mouseover', rememberCard, true);
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) scheduleDataScan(120);
       });
@@ -920,6 +1224,12 @@
       } catch (_) {
         /* ignore */
       }
+    } else if (d.kind === 'awemeMedia' && d.data) {
+      try {
+        onAwemeMedia(d.data);
+      } catch (_) {
+        /* ignore */
+      }
     }
   });
 
@@ -963,7 +1273,16 @@
 
   try {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-      if (!msg || msg.type !== 'DY_LIVE_ONLINE_STATUS') return;
+      if (!msg) return;
+      if (msg.type === 'DY_DOWNLOAD_CURRENT') {
+        try {
+          sendResponse(buildDownloadPayload(msg.kind));
+        } catch (_) {
+          sendResponse({ ok: false, error: '解析下载地址失败，请刷新页面后重试。' });
+        }
+        return;
+      }
+      if (msg.type !== 'DY_LIVE_ONLINE_STATUS') return;
       const values = [];
       for (const rec of tracked.values()) {
         if (!rec.el.isConnected) continue;
@@ -985,6 +1304,7 @@
         stats: state.stats,
         targets: values,
         dataTargets,
+        media: buildMediaStatus(),
       });
     });
   } catch (_) {

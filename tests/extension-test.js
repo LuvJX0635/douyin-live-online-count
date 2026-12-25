@@ -999,6 +999,279 @@ const ROOM_HTML = `<!doctype html><html><body>
     win.close();
   }
 
+  // -------------------------------------------------------------------------
+  // v1.0.5：下载当前视频（MP4 最高画质）与音频（MP3）
+  // -------------------------------------------------------------------------
+
+  console.log('\n[15] 视频/音频解析：挑选最高画质 MP4 与音频地址');
+  {
+    const VID = '7706598533595499819';
+    const DETAIL_URL = `https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${VID}`;
+    const LOW = 'https://v3-web.douyinvod.com/low-720.mp4?a=1';
+    const HIGH_H264 = 'https://v3-web.douyinvod.com/high-1080-h264.mp4?a=1';
+    const HIGH_H265 = 'https://v3-web.douyinvod.com/high-1080-h265.mp4?a=1';
+    const AUDIO_MP3 = 'https://sf3-cdn-tos.douyinstatic.com/obj/ies-music/test-bgm.mp3';
+    const { win, runtimeListeners } = makeDom(VIDEO_HTML, { url: 'https://www.douyin.com/video/' + VID });
+
+    xhrRespond(win, DETAIL_URL, {
+      status_code: 0,
+      aweme_detail: {
+        aweme_id: VID,
+        desc: '测试视频标题/带*特殊字符?',
+        author: { nickname: '测试作者' },
+        video: {
+          duration: 15000,
+          width: 1080,
+          height: 1920,
+          play_addr: { url_list: ['https://www.douyin.com/aweme/v1/play/?video_id=plain&ratio=720p'] },
+          bit_rate: [
+            {
+              gear_name: 'adapt_720_0', bit_rate: 1500000, is_h265: 0,
+              play_addr: { url_list: [LOW], width: 720, height: 1280, data_size: 2500000 },
+            },
+            {
+              gear_name: 'adapt_1080_0', bit_rate: 4500000, is_h265: 0,
+              play_addr: { url_list: [HIGH_H264], width: 1080, height: 1920, data_size: 8500000 },
+            },
+            {
+              gear_name: 'adapt_1080_1', bit_rate: 3800000, is_h265: 1,
+              play_addr: { url_list: [HIGH_H265], width: 1080, height: 1920, data_size: 7200000 },
+            },
+          ],
+        },
+        music: {
+          title: '测试背景音乐',
+          author: '测试歌手',
+          play_url: { uri: AUDIO_MP3, url_list: [AUDIO_MP3], mime_type: 'audio/mpeg' },
+        },
+      },
+    });
+    await sleep(40);
+
+    let statusResp = null;
+    runtimeListeners[0]({ type: 'DY_LIVE_ONLINE_STATUS' }, {}, (r) => { statusResp = r; });
+    let videoResp = null;
+    runtimeListeners[0]({ type: 'DY_DOWNLOAD_CURRENT', kind: 'video' }, {}, (r) => { videoResp = r; });
+    let audioResp = null;
+    runtimeListeners[0]({ type: 'DY_DOWNLOAD_CURRENT', kind: 'audio' }, {}, (r) => { audioResp = r; });
+
+    await test('状态接口返回当前视频媒体摘要（最高画质 1080P H.264 H.264 4.5Mbps，含 MP3）', async () => {
+      assert.ok(statusResp && statusResp.media);
+      assert.strictEqual(statusResp.media.id, VID);
+      assert.strictEqual(statusResp.media.hasVideo, true);
+      assert.strictEqual(statusResp.media.hasAudio, true);
+      assert.match(statusResp.media.quality, /1080P/);
+      assert.match(statusResp.media.quality, /H\.264/);
+      assert.match(statusResp.media.quality, /4\.5 Mbps/);
+      assert.strictEqual(statusResp.media.audioNeedsConvert, false);
+    });
+
+    await test('视频下载：选择分辨率最高+码率最高的 1080P H.264 MP4，文件名已清洗特殊字符', async () => {
+      assert.ok(videoResp && videoResp.ok, JSON.stringify(videoResp));
+      assert.strictEqual(videoResp.mode, 'direct');
+      assert.strictEqual(videoResp.urls[0], HIGH_H264, '首选应为 1080P 4.5Mbps H.264');
+      assert.ok(videoResp.urls.includes(LOW) || videoResp.urls.includes(HIGH_H265), '其他地址作为备用');
+      assert.ok(/\.mp4$/.test(videoResp.filename));
+      assert.ok(videoResp.filename.startsWith('抖音小助手/'));
+      assert.match(videoResp.filename, /_1080P\.mp4$/);
+      assert.ok(!/[\\/:*?"<>|]/.test(videoResp.filename.replace(/^抖音小助手\//, '')), '文件名不能有非法字符');
+    });
+
+    await test('音频下载：识别 MP3 源并直接下载为 .mp3', async () => {
+      assert.ok(audioResp && audioResp.ok, JSON.stringify(audioResp));
+      assert.strictEqual(audioResp.mode, 'direct');
+      assert.strictEqual(audioResp.urls[0], AUDIO_MP3);
+      assert.ok(/\.mp3$/.test(audioResp.filename));
+    });
+    win.close();
+  }
+
+  console.log('\n[16] 非 MP3 音频源：标记为需转码为 MP3；无 bit_rate 时回退 play_addr');
+  {
+    const VID = '7706598533595499819';
+    const { win, runtimeListeners } = makeDom(VIDEO_HTML, { url: 'https://www.douyin.com/video/' + VID });
+    const M4A = 'https://sf3-cdn-tos.douyinstatic.com/obj/ies-music/test-bgm.m4a';
+    const PLAIN = 'https://www.douyin.com/aweme/v1/play/?video_id=plain&ratio=1080p';
+    xhrRespond(win, `https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${VID}`, {
+      aweme_detail: {
+        aweme_id: VID,
+        desc: '纯 fallback 视频',
+        video: { play_addr: { url_list: [PLAIN] } },
+        music: { play_url: { url_list: [M4A], mime_type: 'audio/mp4' } },
+      },
+    });
+    await sleep(40);
+    let videoResp = null;
+    runtimeListeners[0]({ type: 'DY_DOWNLOAD_CURRENT', kind: 'video' }, {}, (r) => { videoResp = r; });
+    let audioResp = null;
+    runtimeListeners[0]({ type: 'DY_DOWNLOAD_CURRENT', kind: 'audio' }, {}, (r) => { audioResp = r; });
+    await test('无 bit_rate 时回退视频 play_addr，并输出 .mp4', async () => {
+      assert.ok(videoResp && videoResp.ok);
+      assert.strictEqual(videoResp.urls[0], PLAIN);
+      assert.ok(/\.mp4$/.test(videoResp.filename));
+    });
+    await test('m4a 音频源标记 mode=convert 并给出 .mp3 文件名（由弹窗转码）', async () => {
+      assert.ok(audioResp && audioResp.ok, JSON.stringify(audioResp));
+      assert.strictEqual(audioResp.mode, 'convert');
+      assert.strictEqual(audioResp.sourceUrl, M4A);
+      assert.ok(/\.mp3$/.test(audioResp.filename));
+      assert.ok(audioResp.urls.length >= 1);
+    });
+    win.close();
+  }
+
+  console.log('\n[17] 弹窗下载 UI 与后台下载消息');
+  {
+    const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+    assert.ok(manifest.permissions.includes('downloads'), 'manifest 应包含 downloads 权限');
+    assert.ok(manifest.background && manifest.background.service_worker === 'src/background.js');
+    assert.ok(fs.existsSync(path.join(EXT, 'rules/media_referer.json')));
+
+    const html = fs.readFileSync(path.join(EXT, 'popup/popup.html'), 'utf8')
+      .replace(/<script src="[^"]*"><\/script>/g, '');
+    const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'chrome-extension://test/popup/popup.html' });
+    const win = dom.window;
+    const bgMessages = [];
+    const mediaPayload = {
+      id: '7706598533595499819',
+      title: '测试视频标题',
+      author: '测试作者',
+      hasMedia: true,
+      hasVideo: true,
+      hasAudio: true,
+      quality: '1080P · H.264 · 4.5 Mbps',
+      audioNeedsConvert: false,
+      audioTitle: '测试背景音乐',
+    };
+    win.chrome = {
+      runtime: {
+        getManifest: () => ({ version: manifest.version }),
+        sendMessage: async (msg) => { bgMessages.push(msg); return { ok: true, downloadId: 7 }; },
+      },
+      storage: { sync: { get: (d, cb) => cb(d), set: () => {} }, onChanged: { addListener: () => {} } },
+      tabs: {
+        query: async () => [{ id: 1 }],
+        sendMessage: async (tabId, msg) => {
+          if (msg.type === 'DY_DOWNLOAD_CURRENT') {
+            return {
+              ok: true, kind: msg.kind, mode: 'direct', id: '7706598533595499819',
+              urls: ['https://v3-web.douyinvod.com/a.mp4'],
+              filename: '抖音小助手/测试视频_7706598533595499819_1080P.mp4',
+            };
+          }
+          return { ok: true, targets: [], stats: {}, dataTargets: [], media: mediaPayload };
+        },
+      },
+    };
+    win.eval(fs.readFileSync(path.join(EXT, 'popup/popup.js'), 'utf8'));
+    await sleep(60);
+
+    await test('弹窗显示当前视频画质，并启用 MP4 / MP3 下载按钮', async () => {
+      assert.strictEqual(win.document.querySelector('#dlQuality').textContent, '1080P · H.264 · 4.5 Mbps');
+      assert.strictEqual(win.document.querySelector('#btnDownloadVideo').disabled, false);
+      assert.strictEqual(win.document.querySelector('#btnDownloadAudio').disabled, false);
+    });
+
+    await test('点击「下载视频 MP4」→ 向后台发送 DY_START_DOWNLOAD 消息并提示已开始下载', async () => {
+      win.document.querySelector('#btnDownloadVideo').click();
+      await sleep(80);
+      const m = bgMessages.find((x) => x.type === 'DY_START_DOWNLOAD');
+      assert.ok(m, '应发送后台下载消息');
+      assert.strictEqual(m.payload.filename.endsWith('_1080P.mp4'), true);
+      assert.match(win.document.querySelector('#dlMsg').textContent, /已开始下载/);
+    });
+    win.close();
+  }
+
+  console.log('\n[18] 后台下载：chrome.downloads 调用与失败切换备用地址');
+  {
+    const vm = require('vm');
+    const code = fs.readFileSync(path.join(EXT, 'src/background.js'), 'utf8');
+    let onMessage = null;
+    let onChanged = null;
+    const calls = [];
+    let nextId = 10;
+    const context = {
+      console,
+      setTimeout,
+      clearTimeout,
+      chrome: {
+        action: { setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
+        runtime: { onMessage: { addListener: (fn) => { onMessage = fn; } } },
+        downloads: {
+          download: (opts, cb) => {
+            calls.push(opts);
+            const id = nextId++;
+            if (cb) cb(id);
+            return Promise.resolve(id);
+          },
+          onChanged: { addListener: (fn) => { onChanged = fn; } },
+        },
+      },
+    };
+    vm.runInNewContext(code, context);
+    const reply = await new Promise((resolve) => {
+      onMessage({ type: 'DY_START_DOWNLOAD', payload: { ok: true, kind: 'video', filename: '抖音小助手/a.mp4', urls: ['https://a/1.mp4', 'https://b/2.mp4'] } }, {}, resolve);
+    });
+    await sleep(20);
+    await test('后台收到消息后调用 chrome.downloads.download 下载第一个地址', async () => {
+      assert.ok(reply && reply.ok);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].url, 'https://a/1.mp4');
+      assert.strictEqual(calls[0].filename, '抖音小助手/a.mp4');
+      assert.strictEqual(calls[0].conflictAction, 'uniquify');
+    });
+    await test('下载中断时自动切换下一个备用地址重试', async () => {
+      onChanged({ id: reply.downloadId, state: { current: 'interrupted' } });
+      await sleep(30);
+      assert.strictEqual(calls.length, 2);
+      assert.strictEqual(calls[1].url, 'https://b/2.mp4');
+    });
+  }
+
+  console.log('\n[19] 后台下载兜底：所有直链失败后改用 Offscreen 带 Referer 拉取');
+  {
+    const vm = require('vm');
+    const code = fs.readFileSync(path.join(EXT, 'src/background.js'), 'utf8');
+    let onMessage = null;
+    let onChanged = null;
+    const calls = [];
+    const offscreenMsgs = [];
+    let nextId = 20;
+    const context = {
+      console,
+      setTimeout,
+      clearTimeout,
+      chrome: {
+        action: { setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
+        runtime: {
+          onMessage: { addListener: (fn) => { onMessage = fn; } },
+          getContexts: async () => [],
+          sendMessage: async (msg) => { offscreenMsgs.push(msg); return { ok: true }; },
+        },
+        offscreen: { createDocument: async () => {} },
+        downloads: {
+          download: (opts) => { calls.push(opts); return Promise.resolve(nextId++); },
+          onChanged: { addListener: (fn) => { onChanged = fn; } },
+        },
+      },
+    };
+    vm.runInNewContext(code, context);
+    const reply = await new Promise((resolve) => {
+      onMessage({ type: 'DY_START_DOWNLOAD', payload: { ok: true, kind: 'audio', filename: '抖音小助手/a.mp3', urls: ['https://a/1.mp3'] } }, {}, resolve);
+    });
+    await sleep(20);
+    onChanged({ id: reply.downloadId, state: { current: 'interrupted' } });
+    await sleep(50);
+    await test('唯一地址直链失败 → 自动调用 Offscreen 拉取（携带全部候选地址与文件名）', async () => {
+      assert.strictEqual(calls.length, 1, '不应再重复直链下载');
+      const m = offscreenMsgs.find((x) => x.type === 'DY_OFFSCREEN_FETCH');
+      assert.ok(m, '应发送 DY_OFFSCREEN_FETCH');
+      assert.deepStrictEqual(Array.from(m.urls), ['https://a/1.mp3']);
+      assert.strictEqual(m.filename, '抖音小助手/a.mp3');
+    });
+  }
+
   const failed = results.filter(([s]) => s === 'FAIL').length;
   console.log(`\n====== 测试完成：${results.length - failed} 通过 / ${failed} 失败 ======`);
   process.exit(failed ? 1 : 0);

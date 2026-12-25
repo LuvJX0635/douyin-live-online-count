@@ -2,8 +2,9 @@
 
 > **抖音小助手**（原名「抖音直播实时在线人数」）是一个 Edge / Chromium 浏览器扩展：在抖音网页版中，把页面上的缩写数字原位替换成**真实数值**——
 > 直播间「在线观众」的实时精确在线人数（`1.2万` → `12,345`）、视频的实际点赞数 / 收藏数（`2.8万` → `28,324`、`9106` → `9,106`）、用户主页的完整获赞量 / 粉丝数（`2248.9万` → `22,489,042`、`130.0万` → `1,276,902`）。各项功能均可独立开关。
+> v1.0.5 起还支持在弹窗里**下载当前浏览视频的最高画质 MP4** 与**当前视频音频 MP3**。
 
-[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.4-fe2c55)
+[![test](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml/badge.svg)](https://github.com/LuvJX0635/douyin-live-online-count/actions/workflows/test.yml) ![version](https://img.shields.io/badge/version-v1.0.5-fe2c55)
 
 > 作者：**酷安：TheStar635** · GitHub：[@LuvJX0635](https://github.com/LuvJX0635)
 
@@ -38,9 +39,18 @@
 - **两个独立开关**：获赞量、粉丝数可分别开启 / 关闭
 - **自动跟随**：SPA 切换用户主页（URL 变化）后立即按新的 `sec_uid` 重新匹配
 
+### 视频 / 音频下载（v1.0.5 新增）
+
+- **下载当前视频（MP4 最高画质）**：从页面自身接口返回的 `video.bit_rate[]` 候选中挑选「分辨率最高、码率最高」的一路视频流，直接保存为 `.mp4`（不二次转码，保留原始画质）；没有 `bit_rate` 时回退 `video.play_addr` / `play_addr_h264`
+- **下载当前音频（MP3）**：读取 `music.play_url` 等音频地址；源本身是 MP3 时直接保存为 `.mp3`；如果音源是 `.m4a/.aac` 等非 MP3 格式，则在弹窗内用 Web Audio 解码 + lamejs 编码转成真正的 MP3（转码期间需要保持弹窗打开）
+- **自动定位当前视频**：视频详情页 / 推荐流 / 搜索弹窗按当前激活播放器或 `data-e2e-aweme-id` 定位；在搜索结果列表里可按最近点击/悬停或视口内第一张卡片定位
+- **下载可靠性**：后台 Service Worker 使用 `chrome.downloads` 下载，失败自动切换备用地址；若 CDN 校验 Referer 导致直链失败，会自动改用 Offscreen 文档带 `https://www.douyin.com/` 的 Referer 拉取后保存（不修改抖音页面自身请求）
+- **文件保存位置**：一般保存在浏览器默认下载目录的 `抖音小助手/` 文件夹（`标题_awemeId_1080P.mp4` / `标题_awemeId_音频.mp3`）；Offscreen 兜底路径或转码路径会直接保存到默认下载目录
+- **只解析当前作品**：拿不到媒体地址或当前是图文作品时会明确提示，不会下载错别的视频
+
 ## 安装（Edge，约 30 秒）
 
-1. 下载本仓库（`Code → Download ZIP`，或 `git clone`）并解压
+1. 下载最新版安装包（[Releases · v1.0.5](https://github.com/LuvJX0635/douyin-live-online-count/releases/tag/v1.0.5)，或本仓库 `Code → Download ZIP` / `git clone`）并解压
 2. 打开 Edge，地址栏输入 `edge://extensions/` 回车
 3. 打开 **「开发人员模式」** 开关
 4. 点击 **「加载解压缩的扩展」**，选择本仓库根目录（里面直接能看到 `manifest.json` 的那一层）
@@ -63,6 +73,8 @@
 | 视频 · 实际收藏数 | 独立开关；把收藏数替换为真实计数（如 `9,106`） |
 | 主页 · 完整获赞量 | 独立开关；在用户主页把获赞量替换为完整整数（如 `22,489,042`） |
 | 主页 · 完整粉丝数 | 独立开关；把粉丝数替换为完整整数（如 `1,276,902`） |
+| 下载视频 MP4（最高画质） | 下载当前浏览视频中分辨率/码率最高的一路 MP4（弹窗会显示识别到的画质，如 `1080P · H.264 · 4.5 Mbps`） |
+| 下载音频 MP3 | 下载当前视频的音频并保存为 `.mp3`（非 MP3 音源会自动转码） |
 
 - 鼠标悬停在数字上可以看到：真实数值与抖音原显示文案（直播间数字还包含数据更新时间）
 - 弹窗底部会显示当前标签页的状态（是否找到「在线观众」栏、是否已收到推送数据、视频 / 主页数据是否已生效）
@@ -125,7 +137,7 @@
 
 ## 开发与测试
 
-测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 46 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
+测试脚本会合成与抖音线上协议一致的 gzip 压缩 `PushFrame → Response → WebcastRoomStatsMessage` 数据，并模拟 `aweme/detail`、`aweme/post`、`user/profile/other` 等接口响应（XHR 与 fetch 两条路径），在 jsdom 中加载 `src/inject.js` 与 `src/content.js`，覆盖 56 项断言：直播间替换、千分位、React 覆盖写回、乱序版本忽略、`is_hidden` 还原、格式切换（exact / compact / unit）、`enabled` 开关、兜底匹配、`xx人看过` 模式、SPA 切房间清空、裸 `Response`、脏数据一致性校验；视频点赞 / 收藏替换与独立开关、弹窗多视频只改激活视频、滑动切换跟随、主页获赞 / 粉丝替换与独立开关、跨用户防串数据、fetch 旁听；搜索页卡片与搜索弹窗适配；视频/音频地址解析与最高画质选择、MP3 直接下载 / 转码标记、弹窗下载交互、后台 `chrome.downloads`、失败切换备用地址与 Offscreen 兜底；以及弹窗状态接口、新开关与作者信息 / 版本号显示。
 
 ```bash
 npm install
@@ -136,6 +148,7 @@ npm test
 
 ## 更新日志
 
+- **v1.0.5**：弹窗新增「下载视频 MP4（最高画质）」与「下载音频 MP3」：从 `video.bit_rate` 中按分辨率、码率挑最高画质 MP4；读取 `music.play_url` 下载 MP3，非 MP3 音源在弹窗内用 lamejs 转码；支持视频页 / 搜索弹窗 / 推荐流 / 搜索卡片定位当前视频；新增后台 Service Worker（`downloads`）+ Offscreen 带 Referer 兜底下载 + DNR 规则；新增 10 项下载相关测试（共 56 项）。[下载 v1.0.5 安装包](https://github.com/LuvJX0635/douyin-live-online-count/releases/download/v1.0.5/douyin-live-online-count-v1.0.5.zip)
 - **v1.0.4**：修复搜索页视频不适配的问题——① 搜索结果卡片上的点赞数原位替换为真实计数（按卡片链接的 `aweme_id` 匹配，不影响无数据卡片）；② 搜索弹窗播放器支持通过 `data-e2e-aweme-id` 关联视频，点赞 / 收藏数正常替换；③ `inject.js` 兼容搜索接口的驼峰字段（`awemeId`、`stats.diggCount / collectCount`）与多段拼接响应；新增 6 项搜索页测试（共 46 项）。
 - **v1.0.3**：模块更名为「抖音小助手」（原名「抖音直播实时在线人数」），弹窗标题、扩展名称同步更新；功能与 v1.0.2 相同，无代码逻辑变化。
 - **v1.0.2**：新增「视频 · 实际点赞数 / 实际收藏数」原位替换（视频详情页 / 视频弹窗 / 视频流，只改当前激活视频，滑动自动跟随）；新增「主页 · 完整获赞量 / 完整粉丝数」原位替换（按 `sec_uid` 匹配，跨用户不串数据）；四项新功能均为独立开关；弹窗新增对应开关与视频 / 主页状态提示；自动刷新增强（DOM 变化、滚动 / 切换视频、SPA 导航时立即重扫，激活标记缺失时按视口可见性兜底）；新增 20 项测试（共 40 项）。
@@ -149,6 +162,8 @@ npm test
 - **为什么刚进直播间时还是「1.2万」？** 抖音的统计推送是按周期下发的，收到第一条推送后就会变成精确人数（通常几秒内）。在此之前不会臆测数字。
 - **看到的是「12,345」而不是「1.2万」？** 这是默认的「精确数字」格式；想要缩写可在弹窗里切到「紧凑」。
 - **主播关闭了在线人数显示？** 消息里 `is_hidden=true` 时会自动恢复抖音原始显示，不做替换。
+- **下载没有反应 / 提示解析不到视频？** 先确认视频正在播放（播放页、搜索弹窗或推荐流里当前视频），播放几秒后再打开弹窗；如果按钮是灰的，说明页面接口还没返回该视频的 `video` / `music` 数据，刷新页面或等视频加载完再试。搜索页列表请先点击或悬停目标视频卡片。
+- **下载的音频转码很久？** 只有非 MP3 音源才需要转码（弹窗会显示“需转码”），转码期间请不要关闭弹窗；普通 MP3 音源是后台直接下载的。
 - **以后抖音改版导致失效？** 优先改 `src/content.js` 顶部的选择器常量（如直播间的 `PRIMARY_SELECTOR`、搜索卡片的 `CARD_LIKE_SEL`）；`src/inject.js` 的字段号在文件注释里都有标注。
 
 ## 兼容性

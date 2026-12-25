@@ -359,6 +359,7 @@
   const AWEME_API_RE = /\/aweme\/v\d+\/web\//i;
   const seenAweme = Object.create(null);
   const seenUser = Object.create(null);
+  const seenMedia = Object.create(null);
 
   function numOrNull(v) {
     if (typeof v === 'number' && isFinite(v) && v >= 0) return Math.floor(v);
@@ -369,10 +370,172 @@
     return null;
   }
 
+  function getObj(v) {
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  }
+
+  function toInt(v) {
+    const n = numOrNull(v);
+    return n == null ? 0 : n;
+  }
+
+  function pickMediaUrls(addr) {
+    const out = [];
+    const seen = Object.create(null);
+    const push = (u) => {
+      if (typeof u !== 'string') return;
+      u = u.trim();
+      if (!/^https?:\/\//i.test(u)) return;
+      if (u.indexOf('http://') === 0) u = 'https://' + u.slice(7);
+      if (seen[u]) return;
+      seen[u] = 1;
+      out.push(u);
+    };
+    const obj = getObj(addr);
+    if (!obj) {
+      if (typeof addr === 'string') push(addr);
+      return out;
+    }
+    const list = Array.isArray(obj.url_list) ? obj.url_list : (Array.isArray(obj.urlList) ? obj.urlList : []);
+    for (let i = 0; i < list.length && out.length < 3; i++) push(list[i]);
+    if (!out.length && typeof obj.uri === 'string') push(obj.uri);
+    return out;
+  }
+
+  function collectVideoCandidates(video) {
+    const v = getObj(video);
+    if (!v) return [];
+    const cands = [];
+    const seen = Object.create(null);
+    const add = (addr, info) => {
+      const urls = pickMediaUrls(addr);
+      if (!urls.length) return;
+      const key = urls[0];
+      const a = getObj(addr) || {};
+      const item = {
+        urls,
+        bitrate: toInt(info && info.bitrate),
+        width: toInt(a.width) || toInt(info && info.width),
+        height: toInt(a.height) || toInt(info && info.height),
+        dataSize: toInt(a.data_size) || toInt(a.dataSize),
+        gear: (info && info.gear) || '',
+        codec: (info && info.codec) || '',
+        isH265: !!(info && info.isH265),
+        ratio: 0,
+      };
+      try {
+        const u = new URL(urls[0]);
+        const r = parseInt(u.searchParams.get('ratio') || '', 10);
+        if (r > 0 && r <= 8640) item.ratio = r;
+      } catch (_) {
+        /* ignore */
+      }
+      if (seen[key]) {
+        // 同一地址重复出现时保留信息更全（码率更高）的那条
+        const old = seen[key];
+        if (item.bitrate > old.bitrate) Object.assign(old, item);
+        return;
+      }
+      seen[key] = item;
+      cands.push(item);
+    };
+
+    const rates = Array.isArray(v.bit_rate) ? v.bit_rate : (Array.isArray(v.bitRate) ? v.bitRate : []);
+    for (let i = 0; i < rates.length; i++) {
+      const br = getObj(rates[i]);
+      if (!br) continue;
+      const isH265 = !!(br.is_h265 || br.isH265 || br.codec === 'h265' || br.codec === 'hevc');
+      let codec = br.is_h265 || br.isH265 ? 'H.265' : '';
+      if (!codec && typeof br.format === 'string' && /hevc|h265/i.test(br.format)) codec = 'H.265';
+      if (!codec && typeof br.format === 'string' && /av1/i.test(br.format)) codec = 'AV1';
+      if (!codec) codec = isH265 ? 'H.265' : 'H.264';
+      add(br.play_addr || br.playAddr || br.play_addr_265 || br.playAddr265, {
+        bitrate: br.bit_rate != null ? br.bit_rate : br.bitRate,
+        gear: br.gear_name || br.gearName || '',
+        codec,
+        isH265,
+        width: br.width,
+        height: br.height,
+      });
+    }
+    add(v.play_addr_h264 || v.playAddrH264, { codec: 'H.264' });
+    add(v.play_addr, { codec: 'H.264' });
+    add(v.play_addr_265 || v.playAddr265, { codec: 'H.265', isH265: true });
+    add(v.download_addr || v.downloadAddr, { codec: 'H.264' });
+    for (let i = 0; i < cands.length && i < 12; i++) cands[i].urls = cands[i].urls.slice(0, 3);
+    return cands;
+  }
+
+  function collectAudioCandidates(music) {
+    const m = getObj(music);
+    if (!m) return [];
+    const out = [];
+    const seen = Object.create(null);
+    const pushUrl = (urls, info) => {
+      if (!urls || !urls.length) return;
+      const key = urls[0];
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push({
+        urls,
+        mime: (info && info.mime) || '',
+        title: (info && info.title) || '',
+        author: (info && info.author) || '',
+      });
+    };
+    const addAddr = (addr, info) => {
+      const urls = pickMediaUrls(addr);
+      if (urls.length) pushUrl(urls, info);
+    };
+    const base = {
+      title: typeof m.title === 'string' ? m.title : '',
+      author: typeof m.author === 'string' ? m.author : '',
+    };
+    const play = getObj(m.play_url) || getObj(m.playUrl);
+    if (play) {
+      base.mime = typeof play.mime_type === 'string' ? play.mime_type : (typeof play.mimeType === 'string' ? play.mimeType : '');
+    }
+    addAddr(play, base);
+    addAddr(getObj(m.play_url_harmony) || getObj(m.playUrlHarmony), base);
+    addAddr(getObj(m.play_url_mp3) || getObj(m.playUrlMp3), base);
+    const rates = Array.isArray(m.bit_rate) ? m.bit_rate : (Array.isArray(m.bitRate) ? m.bitRate : []);
+    for (let i = 0; i < rates.length; i++) {
+      const br = getObj(rates[i]);
+      if (br) addAddr(br.play_addr || br.playAddr, base);
+    }
+    return out;
+  }
+
+  function collectMediaItem(cur) {
+    const video = getObj(cur.video);
+    const music = getObj(cur.music);
+    if (!video && !music) return null;
+    const idRaw = cur.aweme_id != null ? cur.aweme_id : (cur.awemeId != null ? cur.awemeId : cur.aweme_id_str);
+    const id = idRaw != null ? String(idRaw) : '';
+    if (!/^\d{6,}$/.test(id)) return null;
+    const vcs = collectVideoCandidates(video);
+    const auds = collectAudioCandidates(music);
+    if (!vcs.length && !auds.length) return null;
+    const author = getObj(cur.author) || getObj(cur.authorInfo);
+    let desc = '';
+    if (typeof cur.desc === 'string') desc = cur.desc;
+    else if (typeof cur.preview_title === 'string') desc = cur.preview_title;
+    else if (typeof cur.previewTitle === 'string') desc = cur.previewTitle;
+    return {
+      id,
+      desc: desc.slice(0, 200),
+      author: author && typeof author.nickname === 'string' ? author.nickname : '',
+      duration: video ? toInt(video.duration) : 0,
+      video: vcs,
+      audio: auds,
+    };
+  }
+
   // 递归扫描 JSON：找出所有带 statistics 的 aweme，以及带 follower_count / total_favorited 的用户对象
   function collectWebData(root) {
     const stats = Object.create(null);
     const users = Object.create(null);
+    const media = Object.create(null);
     let visited = 0;
     const stack = [root];
     while (stack.length && visited < 80000) {
@@ -407,6 +570,25 @@
             if (sh != null) rec.share = sh;
           }
         }
+        try {
+          const mi = collectMediaItem(cur);
+          if (mi) {
+            const prev = media[mi.id];
+            // 同一个视频可能出现在多个接口里（列表里精简、详情里完整）：合并保留更完整的一份
+            if (!prev) media[mi.id] = mi;
+            else {
+              if (mi.video && mi.video.length) {
+                if (!prev.video || !prev.video.length || mi.video.length >= prev.video.length) prev.video = mi.video;
+              }
+              if (mi.audio && mi.audio.length && (!prev.audio || !prev.audio.length)) prev.audio = mi.audio;
+              if (mi.desc && !prev.desc) prev.desc = mi.desc;
+              if (mi.author && !prev.author) prev.author = mi.author;
+              if (mi.duration && !prev.duration) prev.duration = mi.duration;
+            }
+          }
+        } catch (_) {
+          /* ignore media extraction for one weird node */
+        }
         const sec = cur.sec_uid || cur.secUid;
         if (typeof sec === 'string' && sec.length >= 10) {
           const f = numOrNull(cur.follower_count != null ? cur.follower_count : cur.followerCount);
@@ -436,7 +618,7 @@
         if (v && typeof v === 'object') stack.push(v);
       }
     }
-    return { stats, users };
+    return { stats, users, media };
   }
 
   function handleWebJson(json) {
@@ -473,6 +655,29 @@
       hasUsers = true;
     }
     if (hasUsers) post('userStats', outUsers);
+
+    const outMedia = {};
+    let hasMedia = false;
+    for (const id in res.media) {
+      const mi = res.media[id];
+      const sigParts = [];
+      if (mi.video) for (let i = 0; i < mi.video.length; i++) sigParts.push((mi.video[i].urls && mi.video[i].urls[0]) || '');
+      if (mi.audio) for (let i = 0; i < mi.audio.length; i++) sigParts.push((mi.audio[i].urls && mi.audio[i].urls[0]) || '');
+      sigParts.push(mi.desc || '', mi.author || '');
+      const sig = sigParts.join('|');
+      if (seenMedia[id] === sig) continue;
+      seenMedia[id] = sig;
+      // 只保留最近 1000 条去重记录，避免内存无限增长
+      if (Object.keys(seenMedia).length > 1000) {
+        for (const k in seenMedia) {
+          delete seenMedia[k];
+          break;
+        }
+      }
+      outMedia[id] = mi;
+      hasMedia = true;
+    }
+    if (hasMedia) post('awemeMedia', outMedia);
   }
 
   function handleWebText(txt) {

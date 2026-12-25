@@ -59,6 +59,21 @@
     </label>
   </section>
 
+  <section class="card card-gap" id="downloadCard">
+    <div class="row col">
+      <div class="dl-head">
+        <span class="label">下载当前浏览的视频</span>
+        <span class="dl-badge" id="dlQuality">检测中…</span>
+      </div>
+      <div class="dl-info" id="dlInfo">正在解析当前视频的画质与音频信息…</div>
+      <div class="dl-actions">
+        <button type="button" class="btn btn-primary" id="btnDownloadVideo" disabled>下载视频 MP4（最高画质）</button>
+        <button type="button" class="btn" id="btnDownloadAudio" disabled>下载音频 MP3</button>
+      </div>
+      <div class="dl-msg" id="dlMsg"></div>
+    </div>
+  </section>
+
   <section class="status" id="statusBox">
     <span class="dot" id="statusDot"></span>
     <span id="statusText">正在读取当前页面状态…</span>
@@ -74,6 +89,7 @@
     <span class="ver" id="version"></span>
   </footer>
 
+  <script src="../src/vendor/lame.min.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
